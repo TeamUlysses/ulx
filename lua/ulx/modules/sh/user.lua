@@ -192,9 +192,12 @@ userallowid:defaultAccess( ULib.ACCESS_SUPERADMIN )
 userallowid:help( "Add to a user's access." )
 
 function ulx.userdeny( calling_ply, target_ply, access_string, should_use_neutral )
-	local success = ULib.ucl.userAllow( target_ply:UniqueID(), access_string, should_use_neutral, true )
+	local id = ULib.ucl.getUserRegisteredID( target_ply )
+	if not id then id = target_ply:SteamID() end
+
+	local success = ULib.ucl.userAllow( id, access_string, should_use_neutral, true )
 	if should_use_neutral then
-		success = success or ULib.ucl.userAllow( target_ply:UniqueID(), access_string, should_use_neutral, false ) -- Remove from both lists
+		success = success or ULib.ucl.userAllow( id, access_string, should_use_neutral, false ) -- Remove from both lists
 	end
 
 	if should_use_neutral then
