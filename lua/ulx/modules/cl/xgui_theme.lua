@@ -179,36 +179,36 @@ xgui.theme.presets = {
 		id = "classic",
 		name = "ULX Classic",
 		isLight = false,
-		defaultAccent = Color( 78, 168, 222 ),
-		bg = Color( 44, 48, 56 ),
-		sidebar = Color( 36, 40, 47 ),
-		header = Color( 52, 57, 66 ),
-		surface = Color( 56, 61, 71 ),
-		card = Color( 63, 69, 80 ),
-		cardHover = Color( 74, 81, 94 ),
-		input = Color( 39, 43, 50 ),
-		inputFocus = Color( 45, 50, 59 ),
-		button = Color( 78, 85, 98 ),
-		buttonHover = Color( 94, 102, 118 ),
-		buttonDown = Color( 66, 72, 84 ),
-		border = Color( 96, 104, 118 ),
-		borderSubtle = Color( 74, 80, 92 ),
-		text = Color( 236, 240, 244 ),
-		textMuted = Color( 176, 184, 196 ),
-		textDisabled = Color( 126, 134, 146 ),
-		rowAlt = Color( 58, 63, 73 ),
-		rowHover = Color( 74, 81, 94 ),
-		danger = Color( 218, 72, 72 ),
-		dangerHover = Color( 196, 54, 54 ),
-		success = Color( 72, 187, 120 ),
-		warning = Color( 236, 179, 64 ),
-		scrollTrack = Color( 40, 44, 52 ),
-		scrollThumb = Color( 108, 116, 132 ),
+		defaultAccent = Color( 66, 139, 202 ),
+		bg = Color( 46, 49, 54 ),
+		sidebar = Color( 38, 41, 46 ),
+		header = Color( 38, 41, 46 ),
+		surface = Color( 54, 58, 64 ),
+		card = Color( 58, 62, 69 ),
+		cardHover = Color( 68, 73, 81 ),
+		input = Color( 36, 39, 44 ),
+		inputFocus = Color( 42, 46, 52 ),
+		button = Color( 74, 80, 89 ),
+		buttonHover = Color( 88, 95, 106 ),
+		buttonDown = Color( 62, 67, 75 ),
+		border = Color( 92, 98, 108 ),
+		borderSubtle = Color( 70, 75, 84 ),
+		text = Color( 236, 238, 242 ),
+		textMuted = Color( 168, 174, 184 ),
+		textDisabled = Color( 118, 124, 134 ),
+		rowAlt = Color( 57, 61, 68 ),
+		rowHover = Color( 72, 78, 88 ),
+		danger = Color( 212, 72, 72 ),
+		dangerHover = Color( 190, 54, 54 ),
+		success = Color( 72, 180, 114 ),
+		warning = Color( 228, 172, 62 ),
+		scrollTrack = Color( 40, 43, 48 ),
+		scrollThumb = Color( 104, 110, 120 ),
 		shadow = Color( 0, 0, 0, 120 ),
 	},
 }
 
-xgui.theme.presetOrder = { "dark", "midnight", "light", "classic" }
+xgui.theme.presetOrder = { "classic", "dark", "midnight", "light" }
 
 ---------------------------------
 -- Dynamic Window Size Presets (scales with screen resolution)
@@ -569,8 +569,8 @@ local activeCache = nil
 
 local function buildActiveTheme()
 	local settings = xgui.settings or {}
-	local presetId = settings.themePreset or "dark"
-	local preset = previewPreset or xgui.theme.getPreset( presetId ) or xgui.theme.presets.dark
+	local presetId = settings.themePreset or "classic"
+	local preset = previewPreset or xgui.theme.getPreset( presetId ) or xgui.theme.presets.classic
 
 	local t = {}
 	for k, v in pairs( preset ) do
@@ -686,19 +686,20 @@ end
 -- Drawing Primitives
 ---------------------------------
 function xgui.theme.drawOutlinedRoundedBox( radius, x, y, w, h, bgCol, borderCol )
+	local r = math.min( radius or 4, 4 )
 	if borderCol then
-		draw.RoundedBox( radius, x, y, w, h, borderCol )
+		draw.RoundedBox( r, x, y, w, h, borderCol )
 		if w > 2 and h > 2 then
-			draw.RoundedBox( math.max( 0, radius - 1 ), x + 1, y + 1, w - 2, h - 2, bgCol )
+			draw.RoundedBox( math.max( 0, r - 1 ), x + 1, y + 1, w - 2, h - 2, bgCol )
 		end
 	else
-		draw.RoundedBox( radius, x, y, w, h, bgCol )
+		draw.RoundedBox( r, x, y, w, h, bgCol )
 	end
 end
 
 function xgui.theme.drawCard( x, y, w, h, radius )
 	local t = xgui.theme.get()
-	xgui.theme.drawOutlinedRoundedBox( radius or 8, x, y, w, h, t.card, t.borderSubtle )
+	xgui.theme.drawOutlinedRoundedBox( radius or 4, x, y, w, h, t.card, t.borderSubtle )
 end
 
 ---------------------------------
@@ -882,15 +883,25 @@ end
 
 function MODERN_SKIN:PaintComboBox( panel, w, h )
 	local t = xgui.theme.get()
-	local border = ( panel:IsMenuOpen() or panel.Hovered ) and t.accent or t.border
-	local bg = panel:GetDisabled() and xgui.theme.alpha( t.input, 140 ) or t.input
-	xgui.theme.drawOutlinedRoundedBox( 6, 0, 0, w, h, bg, border )
+	local active = panel:IsMenuOpen() or panel.Hovered
+	local border = active and t.accent or t.border
+	local bg = panel:GetDisabled() and xgui.theme.alpha( t.button, 120 ) or ( active and t.buttonHover or t.button )
+	xgui.theme.drawOutlinedRoundedBox( 3, 0, 0, w, h, bg, border )
+	surface.SetDrawColor( active and t.accent or t.borderSubtle )
+	surface.DrawRect( w - 22, 4, 1, h - 8 )
 end
 
 function MODERN_SKIN:PaintComboDownArrow( panel, w, h )
 	local t = xgui.theme.get()
-	local col = panel:GetDisabled() and t.textDisabled or t.textMuted
-	draw.SimpleText( "v", "XGUI_SmallBold", w * 0.5, h * 0.5, col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+	local col = panel:GetDisabled() and t.textDisabled or t.text
+	local cx, cy = math.floor( w * 0.5 ), math.floor( h * 0.5 )
+	draw.NoTexture()
+	surface.SetDrawColor( col )
+	surface.DrawPoly( {
+		{ x = cx - 4, y = cy - 2 },
+		{ x = cx + 4, y = cy - 2 },
+		{ x = cx,     y = cy + 3 },
+	} )
 end
 
 function MODERN_SKIN:PaintCheckBox( panel, w, h )
@@ -973,14 +984,36 @@ end
 function MODERN_SKIN:PaintCollapsibleCategory( panel, w, h )
 	local t = xgui.theme.get()
 	local headerH = panel.Header and panel.Header:GetTall() or 24
+	local expanded = panel:GetExpanded()
 	if h > headerH + 2 then
-		xgui.theme.drawOutlinedRoundedBox( 6, 0, 0, w, h, t.surface, t.borderSubtle )
+		xgui.theme.drawOutlinedRoundedBox( 3, 0, 0, w, h, t.surface, t.borderSubtle )
 	end
-	local hbg = ( panel.Header and panel.Header.Hovered ) and t.cardHover or t.card
-	draw.RoundedBoxEx( 6, 0, 0, w, headerH, hbg, true, true, h <= headerH + 2, h <= headerH + 2 )
-	if panel:GetExpanded() then
+	local hovered = panel.Header and panel.Header.Hovered
+	local hbg = hovered and t.buttonHover or t.button
+	local hborder = hovered and t.accent or t.border
+	xgui.theme.drawOutlinedRoundedBox( 3, 0, 0, w, headerH, hbg, hborder )
+	if expanded then
 		surface.SetDrawColor( t.accent )
-		surface.DrawRect( 0, 4, 3, headerH - 8 )
+		surface.DrawRect( 1, 1, 3, headerH - 2 )
+	end
+	if not IsValid( panel.checkBox ) then
+		local cx = w - 13
+		local cy = math.floor( headerH * 0.5 )
+		draw.NoTexture()
+		surface.SetDrawColor( hovered and t.text or t.textMuted )
+		if expanded then
+			surface.DrawPoly( {
+				{ x = cx - 4, y = cy - 2 },
+				{ x = cx + 4, y = cy - 2 },
+				{ x = cx,     y = cy + 3 },
+			} )
+		else
+			surface.DrawPoly( {
+				{ x = cx - 2, y = cy - 4 },
+				{ x = cx + 3, y = cy },
+				{ x = cx - 2, y = cy + 4 },
+			} )
+		end
 	end
 end
 

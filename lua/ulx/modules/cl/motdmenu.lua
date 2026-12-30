@@ -27,19 +27,19 @@ function ulx.showMotdMenu( steamid )
 			return xgui.theme.get()
 		end
 		return {
-			bgWindow = Color( 19, 23, 32, 248 ),
-			headerWindow = Color( 22, 27, 38, 250 ),
-			surface = Color( 26, 32, 44 ),
-			button = Color( 40, 49, 66 ),
-			buttonHover = Color( 52, 63, 84 ),
-			border = Color( 49, 60, 82 ),
-			borderSubtle = Color( 36, 44, 60 ),
-			text = Color( 241, 245, 249 ),
-			textMuted = Color( 148, 163, 184 ),
-			accent = Color( 56, 189, 248 ),
-			accentHover = Color( 74, 207, 255 ),
-			textOnAccent = Color( 15, 23, 42 ),
-			danger = Color( 239, 68, 68 ),
+			bgWindow = Color( 46, 49, 54, 248 ),
+			headerWindow = Color( 38, 41, 46, 250 ),
+			surface = Color( 54, 58, 64 ),
+			button = Color( 74, 80, 89 ),
+			buttonHover = Color( 88, 95, 106 ),
+			border = Color( 92, 98, 108 ),
+			borderSubtle = Color( 70, 75, 84 ),
+			text = Color( 236, 238, 242 ),
+			textMuted = Color( 168, 174, 184 ),
+			accent = Color( 66, 139, 202 ),
+			accentHover = Color( 84, 157, 220 ),
+			textOnAccent = Color( 255, 255, 255 ),
+			danger = Color( 212, 72, 72 ),
 		}
 	end
 
@@ -55,14 +55,14 @@ function ulx.showMotdMenu( steamid )
 	window:SetAlpha( 0 )
 	window:AlphaTo( 255, 0.16, 0 )
 
-	local titleFont = ( xgui and xgui.theme ) and "XGUI_Title" or "DermaLarge"
+	local titleFont = ( xgui and xgui.theme ) and "XGUI_Header" or "DermaDefaultBold"
 	local smallFont = ( xgui and xgui.theme ) and "XGUI_Small" or "DermaDefault"
 	local btnFont = ( xgui and xgui.theme ) and "XGUI_BodyBold" or "DermaDefaultBold"
 
 	window.Paint = function( self, w, h )
 		local th = getMotdTheme()
-		draw.RoundedBox( 12, 0, 0, w, h, th.border )
-		draw.RoundedBox( 11, 1, 1, w - 2, h - 2, th.bgWindow )
+		draw.RoundedBox( 4, 0, 0, w, h, th.border )
+		draw.RoundedBox( 3, 1, 1, w - 2, h - 2, th.bgWindow )
 	end
 
 	window.OnKeyCodePressed = function( self, code )
@@ -72,21 +72,21 @@ function ulx.showMotdMenu( steamid )
 		end
 	end
 
-	-- Top Header Bar
+	-- Top Header Bar (Classic ULX style)
 	local header = vgui.Create( "DPanel", window )
 	header:Dock( TOP )
-	header:SetTall( 46 )
+	header:SetTall( 38 )
 	local hostTitle = GetHostName()
 	header.Paint = function( self, w, h )
 		local th = getMotdTheme()
-		draw.RoundedBoxEx( 11, 1, 1, w - 2, h - 1, th.headerWindow, true, true, false, false )
+		draw.RoundedBoxEx( 3, 1, 1, w - 2, h - 1, th.headerWindow, true, true, false, false )
+		surface.SetDrawColor( th.accent )
+		surface.DrawRect( 1, 1, w - 2, 2 )
 		surface.SetDrawColor( th.borderSubtle )
 		surface.DrawRect( 1, h - 1, w - 2, 1 )
 
-		draw.RoundedBox( 6, 14, 11, 24, 24, th.accent )
-		draw.SimpleText( "U", btnFont, 26, 23, th.textOnAccent, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
-		draw.SimpleText( "Message of the Day", titleFont, 48, 17, th.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
-		draw.SimpleText( hostTitle, smallFont, 48, 34, th.textMuted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
+		draw.SimpleText( "Message of the Day", titleFont, 12, 14, th.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
+		draw.SimpleText( hostTitle, smallFont, 12, 29, th.textMuted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
 	end
 
 	local closeX = vgui.Create( "DButton", header )

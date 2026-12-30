@@ -9,11 +9,19 @@ if xgui.settings_tabs and xgui.settings_tabs:GetActiveTab() then
 	autorefreshTabName = xgui.settings_tabs:GetActiveTab():GetValue()
 end
 
-local tabBar = xlib.makepanel{ dock = TOP, h = 40, dockmargin = { 0, 0, 0, 10 }, dockpadding = { 6, 5, 6, 5 }, card = true, parent = settings }
+local tabBar = vgui.Create( "DPanel", settings )
+tabBar:Dock( TOP )
+tabBar:SetTall( 28 )
+tabBar:DockMargin( 0, 0, 0, 6 )
+tabBar.Paint = function( self, w, h )
+	local th = xgui.theme.get()
+	surface.SetDrawColor( th.border )
+	surface.DrawRect( 0, h - 1, w, 1 )
+end
 
 local tabScroller = vgui.Create( "DHorizontalScroller", tabBar )
 tabScroller:Dock( FILL )
-tabScroller:SetOverlap( -6 )
+tabScroller:SetOverlap( -2 )
 
 local contentHost = xlib.makepanel{ dock = FILL, transparent = true, parent = settings }
 
@@ -59,10 +67,10 @@ function xgui.settings_tabs:AddSheet( label, panel, material, noStretchX, noStre
 
 	local tabBtn = vgui.Create( "DButton", tabScroller )
 	tabBtn:SetText( "" )
-	tabBtn:SetTall( 30 )
+	tabBtn:SetTall( 28 )
 	surface.SetFont( "XGUI_BodyBold" )
 	local tw = surface.GetTextSize( label )
-	tabBtn:SetWide( tw + ( material and 42 or 26 ) )
+	tabBtn:SetWide( tw + ( material and 38 or 22 ) )
 	tabBtn._label = label
 	tabBtn._panel = displayPanel
 	tabBtn._originalPanel = panel
@@ -78,21 +86,28 @@ function xgui.settings_tabs:AddSheet( label, panel, material, noStretchX, noStre
 		local th = xgui.theme.get()
 		local active = self:IsActive()
 		if active then
-			draw.RoundedBox( 6, 0, 0, w, h, th.accent )
-		elseif self.Hovered then
-			draw.RoundedBox( 6, 0, 0, w, h, th.cardHover )
+			draw.RoundedBoxEx( 3, 0, 0, w, h, th.border, true, true, false, false )
+			draw.RoundedBoxEx( 2, 1, 1, w - 2, h - 1, th.bgWindow, true, true, false, false )
+			surface.SetDrawColor( th.accent )
+			surface.DrawRect( 1, 1, w - 2, 2 )
+		else
+			local yOff = 2
+			local bg = self.Hovered and th.cardHover or th.surface
+			draw.RoundedBoxEx( 3, 0, yOff, w, h - yOff - 1, th.borderSubtle, true, true, false, false )
+			draw.RoundedBoxEx( 2, 1, yOff + 1, w - 2, h - yOff - 2, bg, true, true, false, false )
 		end
 
-		local textX = 12
+		local textX = 10
+		local contentY = active and math.floor( h * 0.5 ) + 1 or math.floor( ( h + 2 ) * 0.5 )
 		if iconMat and not iconMat:IsError() then
-			surface.SetDrawColor( 255, 255, 255, 255 )
+			surface.SetDrawColor( 255, 255, 255, active and 255 or 210 )
 			surface.SetMaterial( iconMat )
-			surface.DrawTexturedRect( 10, math.floor( ( h - 16 ) * 0.5 ), 16, 16 )
-			textX = 32
+			surface.DrawTexturedRect( 9, contentY - 8, 16, 16 )
+			textX = 30
 		end
 
-		local txtCol = active and th.textOnAccent or ( self.Hovered and th.text or th.textMuted )
-		draw.SimpleText( self._label, active and "XGUI_BodyBold" or "XGUI_Body", textX, h * 0.5, txtCol, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
+		local txtCol = active and th.text or ( self.Hovered and th.text or th.textMuted )
+		draw.SimpleText( self._label, active and "XGUI_BodyBold" or "XGUI_Body", textX, contentY, txtCol, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
 	end
 
 	tabBtn.DoClick = function( self )

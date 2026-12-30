@@ -166,8 +166,7 @@ function xgui.load_helpers()
 	---------------------------------
 	function xgui.makeXGUIbase()
 		local winW, winH = xgui.theme.getWindowSize()
-		local sidebarW = winW < 840 and 150 or 190
-		local headerH = 48
+		local topBarH = 34
 
 		xgui.anchor = xlib.makeXpanel{ w = winW, h = winH, x = ScrW() / 2 - winW / 2, y = ScrH() / 2 - winH / 2 }
 		xgui.anchor:SetVisible( false )
@@ -176,39 +175,39 @@ function xgui.load_helpers()
 		xgui.anchor.Paint = function( self, w, h )
 			hook.Call( "XLIBDoAnimation" )
 			local th = xgui.theme.get()
-			-- Outer border + main window background
-			draw.RoundedBox( 12, 0, 0, w, h, th.border )
-			draw.RoundedBox( 11, 1, 1, w - 2, h - 2, th.bgWindow )
+			-- Classic crisp border + window background
+			draw.RoundedBox( 4, 0, 0, w, h, th.border )
+			draw.RoundedBox( 3, 1, 1, w - 2, h - 2, th.bgWindow )
 		end
 
-		-- Bottom Status / Version Infobar (full-width across bottom, matching classic ULX layout)
+		-- Bottom Status / Version Infobar (classic ULX layout across bottom)
 		xgui.infobar = vgui.Create( "DPanel", xgui.anchor )
 		xgui.infobar:Dock( BOTTOM )
-		xgui.infobar:SetTall( 28 )
+		xgui.infobar:SetTall( 24 )
 		local infoFullText = string.format( "ULX Admin Mod :: XGUI - Team Ulysses  |  ULX %s  |  ULib %s", ULib.pluginVersionStr( "ULX" ), ULib.pluginVersionStr( "ULib" ) )
 		local infoShortText = string.format( "ULX %s  |  ULib %s", ULib.pluginVersionStr( "ULX" ), ULib.pluginVersionStr( "ULib" ) )
 		xgui.infobar.Paint = function( self, w, h )
 			local th = xgui.theme.get()
-			draw.RoundedBoxEx( 11, 1, 0, w - 2, h - 1, th.headerWindow, false, false, true, true )
+			draw.RoundedBoxEx( 3, 1, 0, w - 2, h - 1, th.headerWindow, false, false, true, true )
 			surface.SetDrawColor( th.borderSubtle )
 			surface.DrawRect( 1, 0, w - 2, 1 )
-			local txt = w < 720 and infoShortText or infoFullText
-			draw.SimpleText( txt, "XGUI_Small", 14, h * 0.5, th.textMuted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
+			local txt = w < 680 and infoShortText or infoFullText
+			draw.SimpleText( txt, "XGUI_Small", 10, h * 0.5, th.textMuted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
 		end
 
 		-- Bottom-Right Corner Drag-Resize Handle
 		local resizeGrip = vgui.Create( "DPanel", xgui.infobar )
 		resizeGrip:Dock( RIGHT )
-		resizeGrip:SetWide( 22 )
+		resizeGrip:SetWide( 20 )
 		resizeGrip:SetCursor( "sizenwse" )
 		resizeGrip:SetTooltip( "Drag to resize window" )
 		resizeGrip.Paint = function( self, w, h )
 			local th = xgui.theme.get()
 			local col = ( self.Hovered or self._resizing ) and th.accent or th.textDisabled
 			surface.SetDrawColor( col )
-			surface.DrawLine( w - 12, h - 5, w - 5, h - 12 )
-			surface.DrawLine( w - 8, h - 5, w - 5, h - 8 )
-			surface.DrawLine( w - 16, h - 5, w - 5, h - 16 )
+			surface.DrawLine( w - 11, h - 4, w - 4, h - 11 )
+			surface.DrawLine( w - 7, h - 4, w - 4, h - 7 )
+			surface.DrawLine( w - 15, h - 4, w - 4, h - 15 )
 		end
 		resizeGrip.OnMousePressed = function( self, code )
 			if code ~= MOUSE_LEFT then return end
@@ -244,7 +243,7 @@ function xgui.load_helpers()
 			xgui.anchor:InvalidateLayout( true )
 		end
 
-		xgui.thetime = xlib.makelabel{ dock = RIGHT, dockmargin = { 0, 0, 6, 0 }, label = "", font = "XGUI_SmallBold", muted = true, align = 6, parent = xgui.infobar }
+		xgui.thetime = xlib.makelabel{ dock = RIGHT, dockmargin = { 0, 0, 6, 0 }, label = "", font = "XGUI_Small", muted = true, align = 6, parent = xgui.infobar }
 		xgui.thetime.check = function()
 			if not IsValid( xgui.thetime ) then return end
 			xgui.thetime:SetText( os.date( "%I:%M:%S %p" ) )
@@ -253,48 +252,7 @@ function xgui.load_helpers()
 		end
 		xgui.thetime.check()
 
-		-- Left Sidebar
-		local sidebar = vgui.Create( "DPanel", xgui.anchor )
-		sidebar:Dock( LEFT )
-		sidebar:SetWide( sidebarW )
-		sidebar.Paint = function( self, w, h )
-			local th = xgui.theme.get()
-			draw.RoundedBoxEx( 11, 1, 1, w - 1, h - 1, th.sidebarWindow, true, false, false, false )
-			surface.SetDrawColor( th.borderSubtle )
-			surface.DrawRect( w - 1, 1, 1, h - 1 )
-		end
-		xgui.sidebar = sidebar
-
-		-- Adapt sidebar width on compact / small displays
-		local oldAnchorLayout = xgui.anchor.PerformLayout
-		xgui.anchor.PerformLayout = function( self, w, h )
-			if oldAnchorLayout then oldAnchorLayout( self, w, h ) end
-			if IsValid( xgui.sidebar ) then
-				local targetSW = w < 820 and 148 or 190
-				if xgui.sidebar:GetWide() ~= targetSW then
-					xgui.sidebar:SetWide( targetSW )
-				end
-			end
-		end
-
-		-- Brand header inside sidebar
-		local brand = vgui.Create( "DPanel", sidebar )
-		brand:Dock( TOP )
-		brand:SetTall( 64 )
-		brand.Paint = function( self, w, h )
-			local th = xgui.theme.get()
-			-- Accent emblem
-			draw.RoundedBox( 8, 14, 14, 34, 34, th.accent )
-			draw.SimpleText( "U", "XGUI_Brand", 31, 31, th.textOnAccent, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
-
-			draw.SimpleText( "ULX", "XGUI_Brand", 58, 22, th.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
-			draw.SimpleText( "Admin Panel", "XGUI_Small", 58, 41, th.textMuted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
-
-			surface.SetDrawColor( th.borderSubtle )
-			surface.DrawRect( 12, h - 1, w - 24, 1 )
-		end
-
-		-- Dragging support on brand + top header
+		-- Dragging support on top tab bar
 		local function enableWindowDrag( pnl )
 			pnl.OnMousePressed = function( self, code )
 				if code ~= MOUSE_LEFT then return end
@@ -320,69 +278,36 @@ function xgui.load_helpers()
 				xgui.anchor:SetPos( nx, ny )
 			end
 		end
-		enableWindowDrag( brand )
 
-		-- Sidebar Navigation Scroller
-		local navScroll = vgui.Create( "DScrollPanel", sidebar )
-		navScroll:Dock( FILL )
-		navScroll:DockMargin( 8, 10, 8, 8 )
-		xlib.styleScrollBar( navScroll:GetVBar() )
-
-		-- Sidebar Footer (User group badge)
-		local groupFooter = vgui.Create( "DPanel", sidebar )
-		groupFooter:Dock( BOTTOM )
-		groupFooter:SetTall( 42 )
-		groupFooter.Paint = function( self, w, h )
+		-- Classic Top Tab Bar
+		local topBar = vgui.Create( "DPanel", xgui.anchor )
+		topBar:Dock( TOP )
+		topBar:SetTall( topBarH )
+		topBar.Paint = function( self, w, h )
 			local th = xgui.theme.get()
-			surface.SetDrawColor( th.borderSubtle )
-			surface.DrawRect( 12, 0, w - 24, 1 )
-
-			local groupName = IsValid( LocalPlayer() ) and LocalPlayer():GetUserGroup() or "user"
-			draw.RoundedBox( 5, 12, 10, w - 24, 22, th.accentSoft )
-			draw.SimpleText( "Group: " .. groupName, "XGUI_SmallBold", 20, 21, th.accent, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
+			draw.RoundedBoxEx( 3, 1, 1, w - 2, h - 1, th.headerWindow, true, true, false, false )
+			surface.SetDrawColor( th.border )
+			surface.DrawRect( 1, h - 1, w - 2, 1 )
 		end
+		enableWindowDrag( topBar )
+		xgui.header = topBar
 
-		-- Right Main Container
-		local rightContainer = vgui.Create( "DPanel", xgui.anchor )
-		rightContainer:Dock( FILL )
-		rightContainer:SetPaintBackground( false )
-		rightContainer.Paint = function() end
-
-		-- Top Header Bar
-		local header = vgui.Create( "DPanel", rightContainer )
-		header:Dock( TOP )
-		header:SetTall( headerH )
-		header.Paint = function( self, w, h )
-			local th = xgui.theme.get()
-			draw.RoundedBoxEx( 11, 0, 1, w - 1, h - 1, th.headerWindow, false, true, false, false )
-			surface.SetDrawColor( th.borderSubtle )
-			surface.DrawRect( 0, h - 1, w - 1, 1 )
-
-			local title = "ULX Menu"
-			if xgui.base and xgui.base:GetActiveTab() then
-				title = xgui.base:GetActiveTab():GetValue() or title
-			end
-			draw.SimpleText( title, "XGUI_Title", 18, h * 0.5, th.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
-		end
-		enableWindowDrag( header )
-		xgui.header = header
-
-		-- Header Close Button
-		local closeBtn = vgui.Create( "DButton", header )
+		-- Classic Close Button (top-right)
+		local closeBtn = vgui.Create( "DButton", topBar )
 		closeBtn:Dock( RIGHT )
-		closeBtn:SetWide( 34 )
-		closeBtn:DockMargin( 4, 8, 10, 8 )
+		closeBtn:SetWide( 28 )
+		closeBtn:DockMargin( 4, 5, 6, 5 )
 		closeBtn:SetText( "" )
 		closeBtn:SetTooltip( "Close XGUI" )
 		closeBtn.Paint = function( self, w, h )
 			local th = xgui.theme.get()
 			if self.Hovered then
-				draw.RoundedBox( 6, 0, 0, w, h, self.Depressed and th.dangerHover or th.danger )
+				draw.RoundedBox( 3, 0, 0, w, h, self.Depressed and th.dangerHover or th.danger )
 			end
 			local col = self.Hovered and Color( 255, 255, 255 ) or th.textMuted
 			surface.SetDrawColor( col )
 			local cx, cy = math.floor( w * 0.5 ), math.floor( h * 0.5 )
-			local s = 5
+			local s = 4
 			surface.DrawLine( cx - s, cy - s, cx + s, cy + s )
 			surface.DrawLine( cx - s + 1, cy - s, cx + s + 1, cy + s )
 			surface.DrawLine( cx + s, cy - s, cx - s, cy + s )
@@ -392,30 +317,10 @@ function xgui.load_helpers()
 			xgui.hide()
 		end
 
-		-- Quick Theme Mode Toggle Button (Dark <-> Light)
-		local themeBtn = vgui.Create( "DButton", header )
-		themeBtn:Dock( RIGHT )
-		themeBtn:SetWide( 82 )
-		themeBtn:DockMargin( 4, 10, 4, 10 )
-		themeBtn:SetText( "" )
-		themeBtn:SetTooltip( "Quick toggle Dark / Light theme" )
-		themeBtn.Paint = function( self, w, h )
-			local th = xgui.theme.get()
-			local bg = self.Hovered and th.buttonHover or th.button
-			xgui.theme.drawOutlinedRoundedBox( 6, 0, 0, w, h, bg, th.borderSubtle )
-			local lbl = th.isLight and "Dark Mode" or "Light Mode"
-			draw.SimpleText( lbl, "XGUI_SmallBold", w * 0.5, h * 0.5, th.text, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
-		end
-		themeBtn.DoClick = function()
-			local th = xgui.theme.get()
-			local nextPreset = th.isLight and "dark" or "light"
-			xgui.theme.setPreset( nextPreset, false )
-		end
-
 		-- Inline Data Sync Progress Bar
-		xgui.chunkbox = xlib.makeprogressbar{ w = 220, h = 24, visible = false, skin = xgui.settings.skin, parent = header }
+		xgui.chunkbox = xlib.makeprogressbar{ w = 200, h = 20, visible = false, skin = xgui.settings.skin, parent = topBar }
 		xgui.chunkbox:Dock( RIGHT )
-		xgui.chunkbox:DockMargin( 0, 12, 10, 12 )
+		xgui.chunkbox:DockMargin( 0, 7, 6, 7 )
 		function xgui.chunkbox:Progress( datatype )
 			self.value = self.value + 1
 			self:SetFraction( self.value / self.max )
@@ -429,10 +334,17 @@ function xgui.load_helpers()
 			end
 		end
 
-		-- Modern Sidebar-backed xgui.base (100% DPropertySheet API compatible)
-		local contentHost = vgui.Create( "DPanel", rightContainer )
+		-- Horizontal Tab Strip (supports overflow cleanly on small screens)
+		local tabScroller = vgui.Create( "DHorizontalScroller", topBar )
+		tabScroller:Dock( FILL )
+		tabScroller:DockMargin( 6, 4, 4, 0 )
+		tabScroller:SetOverlap( -2 )
+		enableWindowDrag( tabScroller )
+
+		-- Classic Top-Tab-backed xgui.base (100% DPropertySheet API compatible)
+		local contentHost = vgui.Create( "DPanel", xgui.anchor )
 		contentHost:Dock( FILL )
-		contentHost:DockPadding( 12, 12, 12, 12 )
+		contentHost:DockPadding( 8, 8, 8, 8 )
 		contentHost:SetPaintBackground( false )
 		contentHost.Paint = function() end
 
@@ -459,6 +371,7 @@ function xgui.load_helpers()
 			end
 			self.Items = {}
 			self.m_pActiveTab = nil
+			tabScroller.Panels = {}
 		end
 
 		function xgui.base:AddSheet( label, panel, material, noStretchX, noStretchY, tooltip )
@@ -475,12 +388,12 @@ function xgui.load_helpers()
 				displayPanel = wrapper
 			end
 
-			local navBtn = vgui.Create( "DButton", navScroll )
-			navBtn:Dock( TOP )
-			navBtn:SetTall( 38 )
-			navBtn:DockMargin( 0, 0, 0, 4 )
+			local navBtn = vgui.Create( "DButton", tabScroller )
+			navBtn:SetTall( topBarH - 4 )
+			surface.SetFont( "XGUI_BodyBold" )
+			local tw = surface.GetTextSize( label )
+			navBtn:SetWide( tw + ( material and 38 or 22 ) )
 			navBtn:SetText( "" )
-			navBtn._hoverFrac = 0
 			navBtn._label = label
 			navBtn._panel = displayPanel
 			navBtn._originalPanel = panel
@@ -503,31 +416,38 @@ function xgui.load_helpers()
 			navBtn.Paint = function( self, w, h )
 				local th = xgui.theme.get()
 				local active = self:IsActive()
-				local target = ( self.Hovered or active ) and 1 or 0
-				self._hoverFrac = Lerp( math.min( 1, FrameTime() * 14 ), self._hoverFrac or 0, target )
 
 				if active then
-					draw.RoundedBox( 7, 0, 0, w, h, th.accentSoft )
-					draw.RoundedBox( 2, 0, 7, 3, h - 14, th.accent )
-				elseif self._hoverFrac > 0.02 then
-					draw.RoundedBox( 7, 0, 0, w, h, xgui.theme.alpha( th.cardHover, math.floor( self._hoverFrac * 180 ) ) )
+					-- Attached classic folder-style tab flush with content area
+					draw.RoundedBoxEx( 3, 0, 0, w, h, th.border, true, true, false, false )
+					draw.RoundedBoxEx( 2, 1, 1, w - 2, h - 1, th.bgWindow, true, true, false, false )
+					surface.SetDrawColor( th.accent )
+					surface.DrawRect( 1, 1, w - 2, 2 )
+				else
+					local yOff = 2
+					local tabBg = self.Hovered and th.cardHover or th.surface
+					draw.RoundedBoxEx( 3, 0, yOff, w, h - yOff - 1, th.borderSubtle, true, true, false, false )
+					draw.RoundedBoxEx( 2, 1, yOff + 1, w - 2, h - yOff - 2, tabBg, true, true, false, false )
 				end
 
-				local textX = 14
+				local textX = 10
+				local contentY = active and math.floor( h * 0.5 ) + 1 or math.floor( ( h + 2 ) * 0.5 )
 				if iconMat and not iconMat:IsError() then
 					surface.SetDrawColor( 255, 255, 255, active and 255 or 210 )
 					surface.SetMaterial( iconMat )
-					surface.DrawTexturedRect( 12, math.floor( ( h - 16 ) * 0.5 ), 16, 16 )
-					textX = 36
+					surface.DrawTexturedRect( 9, contentY - 8, 16, 16 )
+					textX = 30
 				end
 
-				local txtCol = active and th.accent or ( self.Hovered and th.text or th.textMuted )
-				draw.SimpleText( self._label, active and "XGUI_BodyBold" or "XGUI_Body", textX, h * 0.5, txtCol, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
+				local txtCol = active and th.text or ( self.Hovered and th.text or th.textMuted )
+				draw.SimpleText( self._label, active and "XGUI_BodyBold" or "XGUI_Body", textX, contentY, txtCol, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
 			end
 
 			navBtn.DoClick = function( self )
 				xgui.base:SetActiveTab( self )
 			end
+
+			tabScroller:AddPanel( navBtn )
 
 			local sheet = {
 				Name = label,

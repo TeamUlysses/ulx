@@ -92,12 +92,12 @@ if not xgui.settings.moduleOrder then xgui.settings.moduleOrder = { "Cmds", "Gro
 if not xgui.settings.settingOrder then xgui.settings.settingOrder = { "Sandbox", "Server", "Client" } end
 if not xgui.settings.animTime then xgui.settings.animTime = 0.22 else xgui.settings.animTime = tonumber( xgui.settings.animTime ) end
 if not xgui.settings.infoColor then
-	xgui.settings.infoColor = Color( 56, 189, 248, 255 )
+	xgui.settings.infoColor = Color( 66, 139, 202, 255 )
 else
 	xgui.settings.infoColor = Color(
-		tonumber( xgui.settings.infoColor.r ) or 56,
-		tonumber( xgui.settings.infoColor.g ) or 189,
-		tonumber( xgui.settings.infoColor.b ) or 248,
+		tonumber( xgui.settings.infoColor.r ) or 66,
+		tonumber( xgui.settings.infoColor.g ) or 139,
+		tonumber( xgui.settings.infoColor.b ) or 202,
 		tonumber( xgui.settings.infoColor.a ) or 255
 	)
 end
@@ -107,8 +107,8 @@ if not xgui.settings.xguipos then xgui.settings.xguipos = { pos = 5, xoff = 0, y
 if not xgui.settings.animIntype then xgui.settings.animIntype = 1 end
 if not xgui.settings.animOuttype then xgui.settings.animOuttype = 1 end
 
---Modern theme settings defaults
-if not xgui.settings.themePreset then xgui.settings.themePreset = "dark" end
+--Theme settings defaults
+if not xgui.settings.themePreset then xgui.settings.themePreset = "classic" end
 if not xgui.settings.windowSize then xgui.settings.windowSize = "normal" end
 if type( xgui.settings.customSize ) == "table" then
 	xgui.settings.customSize = {
@@ -118,12 +118,12 @@ if type( xgui.settings.customSize ) == "table" then
 end
 if not xgui.settings.bgAlpha then xgui.settings.bgAlpha = 248 else xgui.settings.bgAlpha = tonumber( xgui.settings.bgAlpha ) or 248 end
 if not xgui.settings.accentColor then
-	xgui.settings.accentColor = Color( 56, 189, 248, 255 )
+	xgui.settings.accentColor = Color( 66, 139, 202, 255 )
 else
 	xgui.settings.accentColor = Color(
-		tonumber( xgui.settings.accentColor.r ) or 56,
-		tonumber( xgui.settings.accentColor.g ) or 189,
-		tonumber( xgui.settings.accentColor.b ) or 248,
+		tonumber( xgui.settings.accentColor.r ) or 66,
+		tonumber( xgui.settings.accentColor.g ) or 139,
+		tonumber( xgui.settings.accentColor.b ) or 202,
 		255
 	)
 end

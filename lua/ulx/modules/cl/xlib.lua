@@ -694,14 +694,36 @@ function xlib.makecat( t )
 		if not isModernSkin() then return derma.SkinHook( "Paint", "CollapsibleCategory", self, w, h ) end
 		local th = getTheme()
 		local headerH = IsValid( self.Header ) and self.Header:GetTall() or 24
+		local expanded = self:GetExpanded()
 		if h > headerH + 2 then
-			xgui.theme.drawOutlinedRoundedBox( 6, 0, 0, w, h, th.surface, th.borderSubtle )
+			xgui.theme.drawOutlinedRoundedBox( 3, 0, 0, w, h, th.surface, th.borderSubtle )
 		end
-		local hbg = ( IsValid( self.Header ) and self.Header.Hovered ) and th.cardHover or th.card
-		draw.RoundedBoxEx( 6, 0, 0, w, headerH, hbg, true, true, h <= headerH + 2, h <= headerH + 2 )
-		if self:GetExpanded() then
+		local hovered = IsValid( self.Header ) and self.Header.Hovered
+		local hbg = hovered and th.buttonHover or th.button
+		local hborder = hovered and th.accent or th.border
+		xgui.theme.drawOutlinedRoundedBox( 3, 0, 0, w, headerH, hbg, hborder )
+		if expanded then
 			surface.SetDrawColor( th.accent )
-			surface.DrawRect( 0, 4, 3, headerH - 8 )
+			surface.DrawRect( 1, 1, 3, headerH - 2 )
+		end
+		if not IsValid( self.checkBox ) then
+			local cx = w - 13
+			local cy = math.floor( headerH * 0.5 )
+			draw.NoTexture()
+			surface.SetDrawColor( hovered and th.text or th.textMuted )
+			if expanded then
+				surface.DrawPoly( {
+					{ x = cx - 4, y = cy - 2 },
+					{ x = cx + 4, y = cy - 2 },
+					{ x = cx,     y = cy + 3 },
+				} )
+			else
+				surface.DrawPoly( {
+					{ x = cx - 2, y = cy - 4 },
+					{ x = cx + 3, y = cy },
+					{ x = cx - 2, y = cy + 4 },
+				} )
+			end
 		end
 	end
 	if t.contents then
@@ -871,9 +893,29 @@ function xlib.makecombobox( t )
 	pnl.Paint = function( self, w, h )
 		if not isModernSkin() then return derma.SkinHook( "Paint", "ComboBox", self, w, h ) end
 		local th = getTheme()
-		local border = ( self:IsMenuOpen() or self.Hovered ) and th.accent or th.border
-		local bg = self:GetDisabled() and xgui.theme.alpha( th.input, 140 ) or th.input
-		xgui.theme.drawOutlinedRoundedBox( 6, 0, 0, w, h, bg, border )
+		local active = self:IsMenuOpen() or self.Hovered
+		local border = active and th.accent or th.border
+		local bg = self:GetDisabled() and xgui.theme.alpha( th.button, 120 ) or ( active and th.buttonHover or th.button )
+		xgui.theme.drawOutlinedRoundedBox( 3, 0, 0, w, h, bg, border )
+		surface.SetDrawColor( active and th.accent or th.borderSubtle )
+		surface.DrawRect( w - 22, 4, 1, h - 8 )
+	end
+	if IsValid( pnl.DropButton ) then
+		pnl.DropButton.Paint = function( self, w, h )
+			if not isModernSkin() then return derma.SkinHook( "Paint", "ComboDownArrow", self, w, h ) end
+			local th = getTheme()
+			local parent = self:GetParent()
+			local active = IsValid( parent ) and ( parent:IsMenuOpen() or parent.Hovered )
+			local col = ( IsValid( parent ) and parent:GetDisabled() ) and th.textDisabled or ( active and th.text or th.textMuted )
+			local cx, cy = math.floor( w * 0.5 ), math.floor( h * 0.5 )
+			draw.NoTexture()
+			surface.SetDrawColor( col )
+			surface.DrawPoly( {
+				{ x = cx - 4, y = cy - 2 },
+				{ x = cx + 4, y = cy - 2 },
+				{ x = cx,     y = cy + 3 },
+			} )
+		end
 	end
 
 	--Create a textbox to use in place of the button
