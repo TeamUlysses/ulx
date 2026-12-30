@@ -189,34 +189,333 @@ gimp:defaultAccess( ULib.ACCESS_ADMIN )
 gimp:help( "Gimps target(s) so they are unable to chat normally." )
 gimp:setOpposite( "ulx ungimp", {_, _, true}, "!ungimp" )
 
------------------------------- Mute ------------------------------
-function ulx.mute( calling_ply, target_plys, should_unmute )
-	for i=1, #target_plys do
-		local v = target_plys[ i ]
-		if should_unmute then
-			v.gimp = nil
-		else
-			v.gimp = ID_MUTE
+------------------------------ Persistent Timed Mute & Gag ------------------------------
+ulx.persistentMutes = ulx.persistentMutes or {}
+ulx.persistentGags = ulx.persistentGags or {}
+
+local MUTES_FILE = "data/ulx/mutes.txt"
+local GAGS_FILE = "data/ulx/gags.txt"
+
+if SERVER then
+	local function findPlayerBySteamID( sid )
+		for _, ply in ipairs( player.GetAll() ) do
+			if IsValid( ply ) and ply:SteamID() == sid then
+				return ply
+			end
 		end
-		v:SetNWBool("ulx_muted", not should_unmute)
+		return nil
 	end
 
+	local function savePunishments( filePath, tbl, headerComment )
+		if not ULib.fileIsDir( "data/ulx" ) then
+			ULib.fileCreateDir( "data/ulx" )
+		end
+		local now = os.time()
+		local clean = {}
+		for sid, data in pairs( tbl ) do
+			local exp = tonumber( data.expires ) or 0
+			if exp == 0 or exp > now then
+				clean[sid] = {
+					expires = exp,
+					name = data.name or sid,
+					admin = data.admin or "Console",
+					time = tonumber( data.time ) or now,
+				}
+			else
+				tbl[sid] = nil
+			end
+		end
+		ULib.fileWrite( filePath, "// " .. headerComment .. "\n" .. ULib.makeKeyValues( clean ) )
+	end
+
+	local function loadPunishments( filePath, targetTbl )
+		if not ULib.fileExists( filePath ) then return end
+		local raw = ULib.fileRead( filePath )
+		if not raw then return end
+		raw = raw:match( "^.-\n(.*)$" ) or raw
+		local parsed = ULib.parseKeyValues( raw )
+		if type( parsed ) ~= "table" then return end
+
+		local now = os.time()
+		local pruned = false
+		table.Empty( targetTbl )
+		for sid, data in pairs( parsed ) do
+			if type( data ) == "table" then
+				local exp = tonumber( data.expires ) or 0
+				if exp == 0 or exp > now then
+					targetTbl[sid] = {
+						expires = exp,
+						name = data.name or sid,
+						admin = data.admin or "Console",
+						time = tonumber( data.time ) or now,
+					}
+				else
+					pruned = true
+				end
+			end
+		end
+		if pruned then
+			savePunishments( filePath, targetTbl, "ULX persistent chat/voice restrictions." )
+		end
+	end
+
+	loadPunishments( MUTES_FILE, ulx.persistentMutes )
+	loadPunishments( GAGS_FILE, ulx.persistentGags )
+
+	local function scheduleMuteExpiry( sid, expires )
+		local timerName = "ULX_AutoUnmute_" .. sid
+		timer.Remove( timerName )
+		if not expires or expires == 0 then return end
+
+		local remaining = expires - os.time()
+		if remaining <= 0 then
+			ulx.persistentMutes[sid] = nil
+			savePunishments( MUTES_FILE, ulx.persistentMutes, "ULX persistent mutes." )
+			local ply = findPlayerBySteamID( sid )
+			if IsValid( ply ) then
+				if ply.gimp == ID_MUTE then ply.gimp = nil end
+				ply.ulx_mute_expires = nil
+				ply:SetNWBool( "ulx_muted", false )
+				ULib.tsay( ply, "Your mute has expired.", true )
+			end
+			return
+		end
+
+		local delay = math.min( remaining, 86400 )
+		timer.Create( timerName, delay, 1, function()
+			scheduleMuteExpiry( sid, expires )
+		end )
+	end
+
+	local function scheduleGagExpiry( sid, expires )
+		local timerName = "ULX_AutoUngag_" .. sid
+		timer.Remove( timerName )
+		if not expires or expires == 0 then return end
+
+		local remaining = expires - os.time()
+		if remaining <= 0 then
+			ulx.persistentGags[sid] = nil
+			savePunishments( GAGS_FILE, ulx.persistentGags, "ULX persistent gags." )
+			local ply = findPlayerBySteamID( sid )
+			if IsValid( ply ) then
+				ply.ulx_gagged = false
+				ply.ulx_gag_expires = nil
+				ply:SetNWBool( "ulx_gagged", false )
+				ULib.tsay( ply, "Your gag has expired.", true )
+			end
+			return
+		end
+
+		local delay = math.min( remaining, 86400 )
+		timer.Create( timerName, delay, 1, function()
+			scheduleGagExpiry( sid, expires )
+		end )
+	end
+
+	function ulx._applyMuteState( ply, muted, minutes, caller )
+		local sid = not ply:IsBot() and ply:SteamID() or nil
+		if muted then
+			local expires = ( minutes and minutes > 0 ) and ( os.time() + math.floor( minutes * 60 ) ) or 0
+			ply.gimp = ID_MUTE
+			ply.ulx_mute_expires = expires
+			ply:SetNWBool( "ulx_muted", true )
+			if sid and sid ~= "" and sid ~= "BOT" and sid ~= "NULL" then
+				ulx.persistentMutes[sid] = {
+					expires = expires,
+					name = ply:Nick(),
+					admin = IsValid( caller ) and caller:Nick() or "Console",
+					time = os.time(),
+				}
+				scheduleMuteExpiry( sid, expires )
+			end
+		else
+			if ply.gimp == ID_MUTE then ply.gimp = nil end
+			ply.ulx_mute_expires = nil
+			ply:SetNWBool( "ulx_muted", false )
+			if sid then
+				ulx.persistentMutes[sid] = nil
+				timer.Remove( "ULX_AutoUnmute_" .. sid )
+			end
+		end
+	end
+
+	function ulx._applyGagState( ply, gagged, minutes, caller )
+		local sid = not ply:IsBot() and ply:SteamID() or nil
+		if gagged then
+			local expires = ( minutes and minutes > 0 ) and ( os.time() + math.floor( minutes * 60 ) ) or 0
+			ply.ulx_gagged = true
+			ply.ulx_gag_expires = expires
+			ply:SetNWBool( "ulx_gagged", true )
+			if sid and sid ~= "" and sid ~= "BOT" and sid ~= "NULL" then
+				ulx.persistentGags[sid] = {
+					expires = expires,
+					name = ply:Nick(),
+					admin = IsValid( caller ) and caller:Nick() or "Console",
+					time = os.time(),
+				}
+				scheduleGagExpiry( sid, expires )
+			end
+		else
+			ply.ulx_gagged = false
+			ply.ulx_gag_expires = nil
+			ply:SetNWBool( "ulx_gagged", false )
+			if sid then
+				ulx.persistentGags[sid] = nil
+				timer.Remove( "ULX_AutoUngag_" .. sid )
+			end
+		end
+	end
+
+	function ulx._saveMutes()
+		savePunishments( MUTES_FILE, ulx.persistentMutes, "ULX persistent mutes." )
+		if xgui and xgui.sendDataTable then
+			xgui.sendDataTable( {}, "activemutes" )
+		end
+	end
+
+	function ulx._saveGags()
+		savePunishments( GAGS_FILE, ulx.persistentGags, "ULX persistent gags." )
+		if xgui and xgui.sendDataTable then
+			xgui.sendDataTable( {}, "activegags" )
+		end
+	end
+
+	hook.Add( "PlayerInitialSpawn", "ULXRestorePersistentMuteGag", function( ply )
+		if not IsValid( ply ) or ply:IsBot() then return end
+		local sid = ply:SteamID()
+		local now = os.time()
+
+		local mData = ulx.persistentMutes[sid]
+		if mData then
+			local exp = tonumber( mData.expires ) or 0
+			if exp == 0 or exp > now then
+				ply.gimp = ID_MUTE
+				ply.ulx_mute_expires = exp
+				ply:SetNWBool( "ulx_muted", true )
+				if exp > 0 then
+					scheduleMuteExpiry( sid, exp )
+					timer.Simple( 3, function()
+						if IsValid( ply ) and ply.gimp == ID_MUTE then
+							ULib.tsay( ply, "You are muted for another " .. ULib.secondsToStringTime( math.max( 1, exp - os.time() ) ) .. ".", true )
+						end
+					end )
+				else
+					timer.Simple( 3, function()
+						if IsValid( ply ) and ply.gimp == ID_MUTE then
+							ULib.tsay( ply, "You are currently muted.", true )
+						end
+					end )
+				end
+			else
+				ulx.persistentMutes[sid] = nil
+				ulx._saveMutes()
+			end
+		end
+
+		local gData = ulx.persistentGags[sid]
+		if gData then
+			local exp = tonumber( gData.expires ) or 0
+			if exp == 0 or exp > now then
+				ply.ulx_gagged = true
+				ply.ulx_gag_expires = exp
+				ply:SetNWBool( "ulx_gagged", true )
+				if exp > 0 then
+					scheduleGagExpiry( sid, exp )
+					timer.Simple( 3.5, function()
+						if IsValid( ply ) and ply.ulx_gagged then
+							ULib.tsay( ply, "You are gagged for another " .. ULib.secondsToStringTime( math.max( 1, exp - os.time() ) ) .. ".", true )
+						end
+					end )
+				else
+					timer.Simple( 3.5, function()
+						if IsValid( ply ) and ply.ulx_gagged then
+							ULib.tsay( ply, "You are currently gagged.", true )
+						end
+					end )
+				end
+			else
+				ulx.persistentGags[sid] = nil
+				ulx._saveGags()
+			end
+		end
+	end, HOOK_MONITOR_HIGH )
+end
+
+------------------------------ Mute ------------------------------
+function ulx.mute( calling_ply, target_plys, minutes, should_unmute )
+	-- Backwards compatibility if called externally as ulx.mute( caller, plys, true )
+	if type( minutes ) == "boolean" then
+		should_unmute = minutes
+		minutes = 0
+	end
+	minutes = tonumber( minutes ) or 0
+
+	for i = 1, #target_plys do
+		local v = target_plys[i]
+		ulx._applyMuteState( v, not should_unmute, minutes, calling_ply )
+	end
+	ulx._saveMutes()
+
 	if not should_unmute then
-		ulx.fancyLogAdmin( calling_ply, "#A muted #T", target_plys )
+		if minutes > 0 then
+			ulx.fancyLogAdmin( calling_ply, "#A muted #T for #s", target_plys, ULib.secondsToStringTime( minutes * 60 ) )
+		else
+			ulx.fancyLogAdmin( calling_ply, "#A muted #T", target_plys )
+		end
 	else
 		ulx.fancyLogAdmin( calling_ply, "#A unmuted #T", target_plys )
 	end
 end
 local mute = ulx.command( CATEGORY_NAME, "ulx mute", ulx.mute, "!mute" )
 mute:addParam{ type=ULib.cmds.PlayersArg }
+mute:addParam{ type=ULib.cmds.NumArg, hint="minutes, 0 for indefinite", default=0, min=0, ULib.cmds.optional, ULib.cmds.allowTimeString }
 mute:addParam{ type=ULib.cmds.BoolArg, invisible=true }
 mute:defaultAccess( ULib.ACCESS_ADMIN )
-mute:help( "Mutes target(s) so they are unable to chat." )
-mute:setOpposite( "ulx unmute", {_, _, true}, "!unmute" )
+mute:help( "Mutes target(s) so they are unable to chat (supports optional duration and persists across reconnects)." )
+mute:setOpposite( "ulx unmute", {_, _, _, true}, "!unmute" )
+
+function ulx.unmuteid( calling_ply, steamid )
+	steamid = steamid:upper()
+	if not ULib.isValidSteamID( steamid ) then
+		ULib.tsayError( calling_ply, "Invalid SteamID.", true )
+		return
+	end
+	local hadEntry = ulx.persistentMutes[steamid] ~= nil
+	local target
+	for _, p in ipairs( player.GetAll() ) do
+		if p:SteamID() == steamid then target = p break end
+	end
+	if target then
+		ulx._applyMuteState( target, false, 0, calling_ply )
+		ulx._saveMutes()
+		ulx.fancyLogAdmin( calling_ply, "#A unmuted #T", target )
+		return
+	end
+	if not hadEntry then
+		ULib.tsayError( calling_ply, "No active mute found for " .. steamid .. ".", true )
+		return
+	end
+	local name = ulx.persistentMutes[steamid].name or steamid
+	ulx.persistentMutes[steamid] = nil
+	timer.Remove( "ULX_AutoUnmute_" .. steamid )
+	ulx._saveMutes()
+	ulx.fancyLogAdmin( calling_ply, "#A unmuted steamid #s (#s)", steamid, name )
+end
+local unmuteid = ulx.command( CATEGORY_NAME, "ulx unmuteid", ulx.unmuteid, "!unmuteid" )
+unmuteid:addParam{ type=ULib.cmds.StringArg, hint="steamid" }
+unmuteid:defaultAccess( ULib.ACCESS_ADMIN )
+unmuteid:help( "Removes a persistent mute by SteamID." )
 
 if SERVER then
 	local function gimpCheck( ply, strText )
-		if ply.gimp == ID_MUTE then return "" end
+		if ply.gimp == ID_MUTE then
+			if ply.ulx_mute_expires and ply.ulx_mute_expires > 0 and ply.ulx_mute_expires <= os.time() then
+				ulx._applyMuteState( ply, false, 0 )
+				ulx._saveMutes()
+				return
+			end
+			return ""
+		end
 		if ply.gimp == ID_GIMP then
 			if #gimpSays < 1 then return nil end
 			return gimpSays[ math.random( #gimpSays ) ]
@@ -226,29 +525,76 @@ if SERVER then
 end
 
 ------------------------------ Gag ------------------------------
-function ulx.gag( calling_ply, target_plys, should_ungag )
-	local players = player.GetAll()
-	for i=1, #target_plys do
-		local v = target_plys[ i ]
-		v.ulx_gagged = not should_ungag
-		v:SetNWBool("ulx_gagged", v.ulx_gagged)
+function ulx.gag( calling_ply, target_plys, minutes, should_ungag )
+	if type( minutes ) == "boolean" then
+		should_ungag = minutes
+		minutes = 0
 	end
+	minutes = tonumber( minutes ) or 0
+
+	for i = 1, #target_plys do
+		local v = target_plys[i]
+		ulx._applyGagState( v, not should_ungag, minutes, calling_ply )
+	end
+	ulx._saveGags()
 
 	if not should_ungag then
-		ulx.fancyLogAdmin( calling_ply, "#A gagged #T", target_plys )
+		if minutes > 0 then
+			ulx.fancyLogAdmin( calling_ply, "#A gagged #T for #s", target_plys, ULib.secondsToStringTime( minutes * 60 ) )
+		else
+			ulx.fancyLogAdmin( calling_ply, "#A gagged #T", target_plys )
+		end
 	else
 		ulx.fancyLogAdmin( calling_ply, "#A ungagged #T", target_plys )
 	end
 end
 local gag = ulx.command( CATEGORY_NAME, "ulx gag", ulx.gag, "!gag" )
 gag:addParam{ type=ULib.cmds.PlayersArg }
+gag:addParam{ type=ULib.cmds.NumArg, hint="minutes, 0 for indefinite", default=0, min=0, ULib.cmds.optional, ULib.cmds.allowTimeString }
 gag:addParam{ type=ULib.cmds.BoolArg, invisible=true }
 gag:defaultAccess( ULib.ACCESS_ADMIN )
-gag:help( "Gag target(s), disables microphone." )
-gag:setOpposite( "ulx ungag", {_, _, true}, "!ungag" )
+gag:help( "Gags target(s), disabling their microphone (supports optional duration and persists across reconnects)." )
+gag:setOpposite( "ulx ungag", {_, _, _, true}, "!ungag" )
+
+function ulx.ungagid( calling_ply, steamid )
+	steamid = steamid:upper()
+	if not ULib.isValidSteamID( steamid ) then
+		ULib.tsayError( calling_ply, "Invalid SteamID.", true )
+		return
+	end
+	local hadEntry = ulx.persistentGags[steamid] ~= nil
+	local target
+	for _, p in ipairs( player.GetAll() ) do
+		if p:SteamID() == steamid then target = p break end
+	end
+	if target then
+		ulx._applyGagState( target, false, 0, calling_ply )
+		ulx._saveGags()
+		ulx.fancyLogAdmin( calling_ply, "#A ungagged #T", target )
+		return
+	end
+	if not hadEntry then
+		ULib.tsayError( calling_ply, "No active gag found for " .. steamid .. ".", true )
+		return
+	end
+	local name = ulx.persistentGags[steamid].name or steamid
+	ulx.persistentGags[steamid] = nil
+	timer.Remove( "ULX_AutoUngag_" .. steamid )
+	ulx._saveGags()
+	ulx.fancyLogAdmin( calling_ply, "#A ungagged steamid #s (#s)", steamid, name )
+end
+local ungagid = ulx.command( CATEGORY_NAME, "ulx ungagid", ulx.ungagid, "!ungagid" )
+ungagid:addParam{ type=ULib.cmds.StringArg, hint="steamid" }
+ungagid:defaultAccess( ULib.ACCESS_ADMIN )
+ungagid:help( "Removes a persistent gag by SteamID." )
 
 local function gagHook( listener, talker )
 	if talker.ulx_gagged then
+		if SERVER and talker.ulx_gag_expires and talker.ulx_gag_expires > 0 and talker.ulx_gag_expires <= os.time() then
+			ulx._applyGagState( talker, false, 0 )
+			ulx._saveGags()
+			return
+		end
 		return false
 	end
 end

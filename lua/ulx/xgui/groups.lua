@@ -1,4 +1,4 @@
---Groups/Players module V2 for ULX GUI -- by Stickly Man!
+--Groups/Players module V3 for ULX GUI -- Modern Responsive Layout
 --Manages groups and players within groups, teams, and permissions/restrictions
 
 xgui.prepareDataType( "groups" )
@@ -7,8 +7,79 @@ xgui.prepareDataType( "teams" )
 xgui.prepareDataType( "accesses" )
 xgui.prepareDataType( "playermodels" )
 
-local groups = xlib.makepanel{ parent=xgui.null }
-groups.list = xlib.makecombobox{ x=5, y=5, w=175, parent=groups }
+local groups = xlib.makepanel{ parent = xgui.null, transparent = true }
+groups.xguiResponsive = true
+groups.lastOpenGroup = nil
+
+---------------------------------
+-- Top Bar: Group Picker & View Switcher
+---------------------------------
+local topBar = xlib.makepanel{ dock = TOP, h = 46, dockmargin = { 0, 0, 0, 10 }, dockpadding = { 10, 8, 10, 8 }, card = true, parent = groups }
+
+xlib.makelabel{ dock = LEFT, dockmargin = { 0, 4, 8, 0 }, label = "Group:", font = "XGUI_BodyBold", parent = topBar }
+groups.list = xlib.makecombobox{ dock = LEFT, w = 200, h = 28, parent = topBar }
+
+local btnManageGroups = xlib.makebutton{ dock = RIGHT, w = 130, h = 28, dockmargin = { 6, 0, 0, 0 }, label = "Manage Groups", parent = topBar }
+groups.teambutton = xlib.makebutton{ dock = RIGHT, w = 125, h = 28, dockmargin = { 6, 0, 0, 0 }, label = "Manage Teams", disabled = not ulx.uteamEnabled(), parent = topBar }
+groups.accessbutton = xlib.makebutton{ dock = RIGHT, w = 145, h = 28, dockmargin = { 6, 0, 0, 0 }, variant = "primary", label = "Users & Access", parent = topBar }
+
+topBar.PerformLayout = function( self, w, h )
+	if w <= 0 then return end
+	local compact = w < 640
+	groups.list:SetWide( compact and 130 or 200 )
+	btnManageGroups:SetWide( compact and 98 or 130 )
+	groups.teambutton:SetWide( compact and 94 or 125 )
+	groups.accessbutton:SetWide( compact and 104 or 145 )
+end
+
+---------------------------------
+-- Main View Host
+---------------------------------
+local viewHost = xlib.makepanel{ dock = FILL, transparent = true, parent = groups }
+groups.clippanela = viewHost
+
+local viewMain = xlib.makepanel{ dock = FILL, transparent = true, visible = false, parent = viewHost }
+local viewGroups = xlib.makepanel{ dock = FILL, transparent = true, visible = false, parent = viewHost }
+local viewTeams = xlib.makepanel{ dock = FILL, transparent = true, visible = false, parent = viewHost }
+
+local emptyHint = xlib.makepanel{ dock = FILL, card = true, parent = viewHost }
+xlib.makelabel{ dock = FILL, label = "Select a group above to manage its users and permissions, or click 'Manage Groups' to create or edit groups.", font = "XGUI_Body", muted = true, align = 5, parent = emptyHint }
+
+local currentMode = "none"
+local function setViewMode( mode )
+	currentMode = mode
+	emptyHint:SetVisible( mode == "none" )
+	viewMain:SetVisible( mode == "main" )
+	viewGroups:SetVisible( mode == "groups" )
+	viewTeams:SetVisible( mode == "teams" )
+
+	groups.accessbutton.variant = ( mode == "main" ) and "primary" or nil
+	groups.teambutton.variant = ( mode == "teams" ) and "primary" or nil
+	btnManageGroups.variant = ( mode == "groups" ) and "primary" or nil
+end
+
+btnManageGroups.DoClick = function()
+	groups.lastOpenGroup = nil
+	groups.list:SetText( "Manage Groups..." )
+	setViewMode( "groups" )
+end
+
+groups.teambutton.DoClick = function()
+	if currentMode == "teams" then
+		if groups.lastOpenGroup then setViewMode( "main" ) else setViewMode( "none" ) end
+	else
+		setViewMode( "teams" )
+	end
+end
+
+groups.accessbutton.DoClick = function()
+	if groups.lastOpenGroup then
+		setViewMode( "main" )
+	elseif xgui.data.groups and xgui.data.groups[1] then
+		groups.list:ChooseOptionID( 1 )
+	end
+end
+
 function groups.list:populate()
 	local prev_sel = self:GetValue()
 	if prev_sel == "" then prev_sel = "Select a group..." end
@@ -20,76 +91,90 @@ function groups.list:populate()
 	self:AddChoice( "Manage Groups..." )
 	self:SetText( groups.lastOpenGroup or prev_sel )
 	if groups.lastOpenGroup then
-		if not ULib.ucl.groups[groups.lastOpenGroup] then --Group no longer exists
-			groups.pnlG1:Close()
-			xlib.animQueue_start()
-			self.openFlag = nil
+		if not ULib.ucl.groups[groups.lastOpenGroup] then
 			groups.lastOpenGroup = nil
 			self:SetText( "Select a group..." )
+			setViewMode( "none" )
 		end
 	end
 end
+
 groups.list.OnSelect = function( self, index, value, data )
 	if value ~= "Manage Groups..." then
-		if value ~= groups.lastOpenGroup then
-			groups.lastOpenGroup = value
-			groups.pnlG1:Open( value )
-			xlib.animQueue_start()
-		end
+		groups.lastOpenGroup = value
+		groups.getGroupData( value )
+		setViewMode( "main" )
 	else
 		groups.lastOpenGroup = nil
-		groups.pnlG2:Open()
-		xlib.animQueue_start()
+		setViewMode( "groups" )
 	end
 end
-groups.lastOpenGroup = nil
-
-groups.clippanela = xlib.makepanel{ x=5, y=30, w=580, h=335, parent=groups }
-groups.clippanela.Paint = function( self, w, h ) end
-groups.clippanelb = xlib.makepanel{ x=175, y=30, w=410, h=335, visible=false, parent=groups }
-groups.clippanelb.Paint = function( self, w, h ) end
-groups.clippanelc = xlib.makepanel{ x=380, y=30, w=210, h=335, visible=false, parent=groups }
-groups.clippanelc.Paint = function( self, w, h ) end
 
 -----------------------------------
-------Groups Panel 1 (Users, Teams)
+-- View 1: Users (Left) + Permissions (Center) + Restrictions (Right)
 -----------------------------------
-groups.pnlG1 = xlib.makepanel{ w=170, h=335, parent=groups.clippanela }
-groups.pnlG1:SetVisible( false )
-function groups.pnlG1:Open( group )
-	if self:IsVisible() then --Is open, lets close it first.
-		self:Close()
-	elseif groups.pnlG2:IsVisible() then
-		groups.pnlG2:Close()
+-- Left Card: Users & Team Assignment
+groups.pnlG1 = xlib.makepanel{ dock = LEFT, w = 215, dockmargin = { 0, 0, 10, 0 }, dockpadding = { 10, 10, 10, 10 }, card = true, parent = viewMain }
+
+xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 6 }, label = "Users in Group", font = "XGUI_Header", parent = groups.pnlG1 }
+
+local userFilter = ""
+groups.userSearch = xlib.makesearchbox{
+	dock = TOP,
+	h = 28,
+	dockmargin = { 0, 0, 0, 6 },
+	placeholder = "Filter users...",
+	parent = groups.pnlG1,
+	onSearch = function( val )
+		userFilter = string.lower( string.Trim( val or "" ) )
+		groups.refreshPlayerList()
 	end
-	self:openAnim( group )
-	if self.openFlag then
-		self.openFlag:Open()
-		self.openFlag = nil
-	end
+}
+
+local teamFooter = xlib.makepanel{ dock = BOTTOM, h = 56, dockmargin = { 0, 8, 0, 0 }, transparent = true, parent = groups.pnlG1 }
+xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 4 }, label = "Assigned Team:", font = "XGUI_SmallBold", muted = true, parent = teamFooter }
+groups.teams = xlib.makecombobox{ dock = TOP, h = 26, disabled = not ulx.uteamEnabled(), parent = teamFooter }
+groups.teams.OnSelect = function( self, index, value, data )
+	if value == "<None>" then value = "" end
+	RunConsoleCommand( "xgui", "changeGroupTeam", groups.list:GetValue(), value )
 end
-function groups.pnlG1:Close()
-	if groups.pnlG3:IsVisible() then
-		groups.pnlG3:Close()
-		self.openFlag = groups.pnlG3
-	end
-	if groups.pnlG4:IsVisible() then
-		groups.pnlG4:Close()
-		self.openFlag = groups.pnlG4
-	end
-	self:closeAnim()
-end
-xlib.makelabel{ x=5, y=5, label="Users in group:", parent=groups.pnlG1 }
-groups.players = xlib.makelistview{ x=5, y=20, w=160, h=190, parent=groups.pnlG1 }
+
+local userBtns = xlib.makepanel{ dock = BOTTOM, h = 28, dockmargin = { 0, 6, 0, 0 }, transparent = true, parent = groups.pnlG1 }
+groups.aplayer = xlib.makebutton{ dock = LEFT, w = 94, h = 28, variant = "primary", label = "Add...", parent = userBtns }
+groups.cplayer = xlib.makebutton{ dock = RIGHT, w = 94, h = 28, label = "Change...", disabled = true, parent = userBtns }
+
+groups.players = xlib.makelistview{ dock = FILL, rowheight = 24, headerheight = 24, parent = groups.pnlG1 }
 groups.players:AddColumn( "Name" )
 groups.players.OnRowSelected = function( self, LineID, Line )
 	groups.cplayer:SetDisabled( false )
 end
-groups.aplayer = xlib.makebutton{ x=5, y=210, w=80, label="Add...", parent=groups.pnlG1 }
+groups.players.OnRowRightClick = function( self, LineID, line )
+	if not IsValid( line ) then return end
+	local name = line:GetColumnText( 1 )
+	local ID = line:GetColumnText( 2 )
+	local menu = DermaMenu()
+	menu:SetSkin( xgui.settings.skin )
+	local sub, subOpt = menu:AddSubMenu( "Move to Group" )
+	subOpt:SetIcon( "icon16/group_go.png" )
+	for _, v in pairs( xgui.data.groups ) do
+		if v ~= "user" and v ~= groups.list:GetValue() then
+			sub:AddOption( v, function() groups.changeUserGroup( ID, v ) end )
+		end
+	end
+	menu:AddOption( "Remove User from Group", function()
+		groups.changeUserGroup( ID, "user" )
+	end ):SetIcon( "icon16/user_delete.png" )
+	if xgui.addPlayerContextMenu then
+		menu:AddSpacer()
+		xgui.addPlayerContextMenu( menu, name, ID )
+	end
+	menu:Open()
+end
+
 groups.aplayer.DoClick = function()
 	local menu = DermaMenu()
-	menu:SetSkin(xgui.settings.skin)
-	for k, v in ipairs( player.GetAll() ) do
+	menu:SetSkin( xgui.settings.skin )
+	for _, v in ipairs( player.GetAll() ) do
 		if v:GetUserGroup() ~= groups.list:GetValue() then
 			menu:AddOption( v:Nick() .. "  |  " .. v:GetUserGroup(), function() groups.changeUserGroup( v:SteamID(), groups.list:GetValue() ) end )
 		end
@@ -104,12 +189,12 @@ groups.aplayer.DoClick = function()
 	menu:AddOption( "Add by SteamID...", function() groups.addBySteamID( groups.list:GetValue() ) end )
 	menu:Open()
 end
-groups.cplayer = xlib.makebutton{ x=85, y=210, w=80, label="Change...", disabled=true, parent=groups.pnlG1 }
+
 groups.cplayer.DoClick = function()
 	if groups.players:GetSelectedLine() then
-		local ID = groups.players:GetSelected()[1]:GetColumnText(2)
+		local ID = groups.players:GetSelected()[1]:GetColumnText( 2 )
 		local menu = DermaMenu()
-		menu:SetSkin(xgui.settings.skin)
+		menu:SetSkin( xgui.settings.skin )
 		for _, v in pairs( xgui.data.groups ) do
 			if v ~= "user" and v ~= groups.list:GetValue() then
 				menu:AddOption( v, function() groups.changeUserGroup( ID, v ) end )
@@ -120,53 +205,21 @@ groups.cplayer.DoClick = function()
 		menu:Open()
 	end
 end
-xlib.makelabel{ x=5, y=240, label="Team:", parent=groups.pnlG1}
-groups.teams = xlib.makecombobox{ x=5, y=255, w=160, disabled=not ulx.uteamEnabled(), parent=groups.pnlG1 }
-groups.teams.OnSelect = function( self, index, value, data )
-	if value == "<None>" then value = "" end
-	RunConsoleCommand( "xgui", "changeGroupTeam", groups.list:GetValue(), value )
-end
-groups.teambutton = xlib.makebutton{ x=5, y=275, w=160, label="Manage Teams >>", disabled=not ulx.uteamEnabled(), parent=groups.pnlG1 }
-groups.teambutton.DoClick = function( self )
-	if not groups.pnlG3:IsVisible() then
-		self:SetText( "Manage Teams <<" )
-		groups.pnlG3:Open()
-	else
-		self:SetText( "Manage Teams >>" )
-		groups.pnlG3:Close()
-	end
-	xlib.animQueue_start()
-end
-groups.accessbutton = xlib.makebutton{ x=5, y=305, w=160, label="Manage Permissions >>", parent=groups.pnlG1 }
-groups.accessbutton.DoClick = function( self )
-	if not groups.pnlG4:IsVisible() then
-		self:SetText( "Manage Permissions <<" )
-		groups.pnlG4:Open()
-	else
-		self:SetText( "Manage Permissions >>" )
-		groups.pnlG4:Close()
-	end
-	xlib.animQueue_start()
-end
 
 function groups.addBySteamID( group )
-	local frame = xlib.makeframe{ label="Add ID to group " .. group, w=190, h=60, skin=xgui.settings.skin }
-	xlib.maketextbox{ x=5, y=30, w=180, parent=frame, selectall=true, text="Enter STEAMID..." }.OnEnter = function( self )
+	local frame = xlib.makeframe{ label = "Add ID to group " .. group, w = 280, h = 92, skin = xgui.settings.skin }
+	xlib.maketextbox{ x = 12, y = 44, w = 256, h = 28, parent = frame, selectall = true, placeholder = "STEAM_0:0:123456", text = "Enter STEAMID..." }.OnEnter = function( self )
 		if ULib.isValidSteamID( self:GetValue() ) then
 			RunConsoleCommand( "ulx", "adduserid", self:GetValue(), group )
 			frame:Remove()
 		else
-			Derma_Message( "Invalid SteamID!", "XGUI NOTICE" )
+			xlib.notice( "Invalid SteamID!", "XGUI Notice" )
 		end
 	end
 end
 
 function groups.changeUserGroup( ID, group )
-	if ID == "NULL" then
-		-- Is bot, most likely.
-		ID = "BOT"
-	end
-
+	if ID == "NULL" then ID = "BOT" end
 	if group == "user" then
 		RunConsoleCommand( "ulx", "removeuserid", ID )
 	else
@@ -176,35 +229,158 @@ end
 
 function groups.isOnline( steamID )
 	for _, v in ipairs( player.GetAll() ) do
-		if v:SteamID() == steamID then
-			return true
-		end
+		if v:SteamID() == steamID then return true end
 	end
 	return false
 end
 
----------------------------------------
-------Groups Panel 2 (Group Management)
----------------------------------------
-groups.pnlG2 = xlib.makepanel{ w=350, h=200, parent=groups.clippanela }
-groups.pnlG2:SetVisible( false )
-function groups.pnlG2:Open()
-	if not self:IsVisible() then
-		if groups.pnlG1:IsVisible() then
-			groups.pnlG1:Close()
-		end
-		self:openAnim()
+-- Right Card: Argument Restrictions (pnlG5)
+groups.pnlG5 = xlib.makepanel{ dock = RIGHT, w = 255, dockmargin = { 10, 0, 0, 0 }, dockpadding = { 10, 10, 10, 10 }, card = true, parent = viewMain }
+xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 6 }, label = "Argument Restrictions", font = "XGUI_Header", parent = groups.pnlG5 }
+groups.rEmptyHint = xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 8 }, label = "Click a command permission to edit argument restrictions.", font = "XGUI_Small", muted = true, wrap = true, parent = groups.pnlG5 }
+groups.rArgList = xlib.makelistlayout{ dock = FILL, parent = groups.pnlG5 }
+
+function groups.pnlG5:Open( cmd, accessStr )
+	groups.rEmptyHint:SetText( "Restrictions for: " .. cmd )
+	groups.rEmptyHint:SizeToContents()
+	groups.populateRestrictionArgs( cmd, accessStr )
+end
+function groups.pnlG5:Close()
+	groups.rArgList:Clear()
+	groups.rEmptyHint:SetText( "Click a command permission to edit argument restrictions." )
+	groups.rEmptyHint:SizeToContents()
+end
+
+-- Center Card: Permissions (pnlG4)
+groups.pnlG4 = xlib.makepanel{ dock = FILL, dockpadding = { 10, 10, 10, 10 }, card = true, parent = viewMain }
+
+viewMain.PerformLayout = function( self, w, h )
+	if w <= 0 then return end
+	local lw = math.Clamp( math.floor( w * 0.27 ), 150, 230 )
+	local rw = math.Clamp( math.floor( w * 0.31 ), 175, 280 )
+	if groups.pnlG1:GetWide() ~= lw then groups.pnlG1:SetWide( lw ) end
+	if groups.pnlG5:GetWide() ~= rw then groups.pnlG5:SetWide( rw ) end
+end
+
+local userBtns = groups.aplayer:GetParent()
+if IsValid( userBtns ) then
+	userBtns.PerformLayout = function( self, w, h )
+		if w <= 0 then return end
+		local half = math.floor( ( w - 4 ) * 0.5 )
+		groups.aplayer:SetWide( half )
+		groups.cplayer:SetWide( w - half - 4 )
 	end
 end
-function groups.pnlG2:Close()
-	self:closeAnim()
+xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 6 }, label = "Permissions & Access", font = "XGUI_Header", parent = groups.pnlG4 }
+
+local accessFilter = ""
+groups.accessSearch = xlib.makesearchbox{
+	dock = TOP,
+	h = 28,
+	dockmargin = { 0, 0, 0, 8 },
+	placeholder = "Filter permissions (Ctrl+F)...",
+	parent = groups.pnlG4,
+	onSearch = function( val )
+		accessFilter = string.lower( string.Trim( val or "" ) )
+		groups.updateAccessPanel()
+	end
+}
+groups.xguiSearchBox = groups.accessSearch
+
+groups.accesses = xlib.makelistlayout{ dock = FILL, padding = 2, spacing = 4, parent = groups.pnlG4 }
+
+groups.access_cats = {}
+groups.access_lines = {}
+function groups.populateAccesses()
+	local th = xgui.theme.get()
+	if ULib.ucl.groups[groups.list:GetValue()] then
+		local group = groups.list:GetValue()
+		for access, line in pairs( groups.access_lines ) do
+			if IsValid( line ) and IsValid( line.Columns[1] ) and IsValid( line.Columns[2] ) then
+				local foundAccess, fromGroup, restrictionString = groups.groupHasAccess( group, access )
+				if foundAccess then
+					line.Columns[2]:SetDisabled( false )
+				else
+					foundAccess, fromGroup, restrictionString = groups.checkInheritedAccess( ULib.ucl.groups[group].inherit_from, access )
+					line.Columns[2]:SetDisabled( foundAccess )
+				end
+				local isRestricted = foundAccess and ( restrictionString ~= "" and restrictionString ~= "*" )
+				line.Columns[1]._xguiCustomColor = isRestricted
+				line.Columns[1]:SetColor( isRestricted and th.accent or th.text )
+				line.Columns[1]:SetAlpha( foundAccess and 255 or 130 )
+				line.Columns[2]:SetValue( foundAccess )
+				line:SetColumnText( 3, restrictionString )
+				line:SetColumnText( 4, fromGroup )
+				if groups.selcmd == line:GetColumnText( 1 ) then
+					if ( groups.access_lines[groups.selcmd].Columns[2].disabled or fromGroup ) or line:GetColumnText( 3 ) ~= restrictionString then
+						groups.populateRestrictionArgs( line:GetColumnText( 1 ), restrictionString )
+					end
+				end
+			end
+		end
+	end
 end
-groups.glist = xlib.makelistview{ x=5, y=5, h=170, w=130, headerheight=0, parent=groups.pnlG2 }
+
+function groups.groupHasAccess( group, access )
+	for k, v in pairs( ULib.ucl.groups[group].allow ) do
+		if v == access then
+			return true, group, ""
+		elseif k == access then
+			return true, group, v
+		end
+	end
+	return false, ""
+end
+
+function groups.checkInheritedAccess( group, access )
+	if ULib.ucl.groups[group] then
+		local foundAccess, fromGroup, restrictionString = groups.groupHasAccess( group, access )
+		if foundAccess then
+			return foundAccess, group, restrictionString
+		else
+			return groups.checkInheritedAccess( ULib.ucl.groups[group].inherit_from, access )
+		end
+	else
+		return false, "", ""
+	end
+end
+
+---------------------------------------
+-- View 2: Group Management (pnlG2)
+---------------------------------------
+local gmLeft = xlib.makepanel{ dock = LEFT, w = 240, dockmargin = { 0, 0, 12, 0 }, dockpadding = { 12, 12, 12, 12 }, card = true, parent = viewGroups }
+xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 8 }, label = "All Groups", font = "XGUI_Header", parent = gmLeft }
+
+groups.gdelete = xlib.makebutton{ dock = BOTTOM, h = 30, dockmargin = { 0, 8, 0, 0 }, variant = "danger", label = "Delete Group", disabled = true, parent = gmLeft }
+groups.glist = xlib.makelistview{ dock = FILL, headerheight = 0, rowheight = 26, parent = gmLeft }
 groups.glist:AddColumn( "Groups" )
+
+local gmRight = xlib.makepanel{ dock = FILL, dockpadding = { 16, 14, 16, 14 }, card = true, parent = viewGroups }
+groups.pnlG2 = viewGroups
+viewGroups.PerformLayout = function( self, w, h )
+	if w <= 0 then return end
+	local lw = math.Clamp( math.floor( w * 0.34 ), 155, 255 )
+	if gmLeft:GetWide() ~= lw then gmLeft:SetWide( lw ) end
+end
+xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 14 }, label = "Create or Edit Group", font = "XGUI_Header", parent = gmRight }
+
+xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 4 }, label = "Group Name:", font = "XGUI_SmallBold", muted = true, parent = gmRight }
+groups.gname = xlib.maketextbox{ dock = TOP, h = 28, dockmargin = { 0, 0, 0, 12 }, text = "new_group", selectall = true, parent = gmRight }
+
+xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 4 }, label = "Inherits From:", font = "XGUI_SmallBold", muted = true, parent = gmRight }
+groups.ginherit = xlib.makecombobox{ dock = TOP, h = 28, dockmargin = { 0, 0, 0, 12 }, text = "user", parent = gmRight }
+
+xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 4 }, label = "Can Target:", font = "XGUI_SmallBold", muted = true, parent = gmRight }
+groups.gcantarget = xlib.maketextbox{ dock = TOP, h = 28, dockmargin = { 0, 0, 0, 18 }, text = "", placeholder = "* (everyone) or !%superadmin", selectall = true, parent = gmRight }
+
+local gmBtnRow = xlib.makepanel{ dock = TOP, h = 32, transparent = true, parent = gmRight }
+groups.gupdate = xlib.makebutton{ dock = LEFT, w = 140, h = 32, dockmargin = { 0, 0, 8, 0 }, variant = "primary", disabled = true, label = "Update Group", parent = gmBtnRow }
+groups.newgroup = xlib.makebutton{ dock = LEFT, w = 140, h = 32, label = "Create New...", parent = gmBtnRow }
+
 groups.glist.populate = function( self )
 	local previous_group = nil
 	local prev_inherit = groups.ginherit:GetValue()
-	if groups.glist:GetSelectedLine() then previous_group = groups.glist:GetSelected()[1]:GetColumnText(1) end
+	if groups.glist:GetSelectedLine() then previous_group = groups.glist:GetSelected()[1]:GetColumnText( 1 ) end
 	self:Clear()
 	groups.ginherit:Clear()
 	groups.ginherit:SetText( prev_inherit )
@@ -216,7 +392,7 @@ groups.glist.populate = function( self )
 			self:SelectItem( l )
 		end
 	end
-	if previous_group and previous_group ~= true then --Old group not found, reset the values
+	if previous_group and previous_group ~= true then
 		groups.gname:SetText( "new_group" )
 		groups.ginherit:SetText( "user" )
 		groups.gcantarget:SetText( "" )
@@ -228,8 +404,9 @@ groups.glist.populate = function( self )
 		groups.ginherit:SetDisabled( false )
 	end
 end
+
 groups.glist.OnRowSelected = function( self, LineID, Line )
-	local group = Line:GetColumnText(1)
+	local group = Line:GetColumnText( 1 )
 	groups.gname:SetText( group )
 	groups.ginherit:SetText( ULib.ucl.groups[group].inherit_from or "user" )
 	groups.gcantarget:SetText( ULib.ucl.groups[group].can_target or "*" )
@@ -241,7 +418,7 @@ groups.glist.OnRowSelected = function( self, LineID, Line )
 	groups.newgroup:SetDisabled( isGroupUser )
 	groups.gname:SetDisabled( isGroupUser )
 end
-groups.newgroup = xlib.makebutton{ x=245, y=175, w=100, label="Create New...", parent=groups.pnlG2 }
+
 groups.newgroup.DoClick = function()
 	if not ULib.ucl.groups[groups.gname:GetValue()] then
 		RunConsoleCommand( "ulx", "addgroup", groups.gname:GetValue(), groups.ginherit:GetValue() )
@@ -249,18 +426,12 @@ groups.newgroup.DoClick = function()
 			ULib.queueFunctionCall( RunConsoleCommand, "ulx", "setgroupcantarget", groups.gname:GetValue(), groups.gcantarget:GetValue() )
 		end
 	else
-		Derma_Message( "A group with that name already exists!", "XGUI NOTICE" );
+		xlib.notice( "A group with that name already exists!", "XGUI Notice" )
 	end
 end
-xlib.makelabel{ x=145, y=8, label="Name:", parent=groups.pnlG2 }
-xlib.makelabel{ x=145, y=33, label="Inherits from:", parent=groups.pnlG2 }
-xlib.makelabel{ x=145, y=58, label="Can Target:", parent=groups.pnlG2 }
-groups.gname = xlib.maketextbox{ x=180, y=5, w=165, text="new_group", selectall=true, parent=groups.pnlG2 }
-groups.ginherit = xlib.makecombobox{ x=215, y=30, w=130, text="user", parent=groups.pnlG2 }
-groups.gcantarget = xlib.maketextbox{ x=205, y=55, w=140, text="", selectall=true, parent=groups.pnlG2 }
-groups.gupdate = xlib.makebutton{ x=140, y=175, w=100, disabled=true, label="Update", parent=groups.pnlG2 }
+
 groups.gupdate.DoClick = function( self )
-	local groupname = groups.glist:GetSelected()[1]:GetColumnText(1)
+	local groupname = groups.glist:GetSelected()[1]:GetColumnText( 1 )
 	local oldinheritance = ULib.ucl.groups[groupname].inherit_from
 	local newinheritance = groups.ginherit:GetValue()
 	local cantarget = ULib.ucl.groups[groupname].can_target
@@ -270,17 +441,24 @@ groups.gupdate.DoClick = function( self )
 
 	if groups.gname:GetValue() ~= groupname then
 		if groupname == "superadmin" or groupname == "admin" then
-			Derma_Query( "Renaming the " .. groupname .. " group is generally a bad idea, and it could break some plugins. Are you sure?", "XGUI WARNING",
-				"Rename to " .. groups.gname:GetValue(), function()
+			xlib.confirm(
+				"Renaming the " .. groupname .. " group is generally a bad idea, and it could break some plugins. Are you sure?",
+				"Rename Group Warning",
+				"Rename to " .. groups.gname:GetValue(),
+				function()
 					RunConsoleCommand( "ulx", "renamegroup", groupname, groups.gname:GetValue() )
-					groupname = groups.gname:GetValue() end,
-				"Cancel", function() end )
+					groupname = groups.gname:GetValue()
+				end,
+				"Cancel",
+				nil,
+				{ danger = true }
+			)
 		else
 			if not ULib.ucl.groups[groups.gname:GetValue()] then
 				RunConsoleCommand( "ulx", "renamegroup", groupname, groups.gname:GetValue() )
 				groupname = groups.gname:GetValue()
 			else
-				Derma_Message( "A group with that name already exists!", "XGUI NOTICE" );
+				xlib.notice( "A group with that name already exists!", "XGUI Notice" )
 			end
 		end
 	end
@@ -293,47 +471,120 @@ groups.gupdate.DoClick = function( self )
 		ULib.queueFunctionCall( RunConsoleCommand, "ulx", "setgroupcantarget", groupname, groups.gcantarget:GetValue() )
 	end
 end
-groups.gdelete = xlib.makebutton{ x=5, y=175, w=130, label="Delete", disabled=true, parent=groups.pnlG2 }
+
 groups.gdelete.DoClick = function()
 	local group = groups.gname:GetValue()
 	if group == "superadmin" or group == "admin" then
-		Derma_Query( "Removing the " .. group .. " group is generally a bad idea, and it could break some plugins. Are you sure?", "XGUI WARNING",
-			"Remove", function()
-				RunConsoleCommand( "ulx", "removegroup", group ) end,
-			"Cancel", function() end )
+		xlib.confirm(
+			"Removing the " .. group .. " group is generally a bad idea, and it could break some plugins. Are you sure?",
+			"Delete Group Warning",
+			"Remove Group",
+			function() RunConsoleCommand( "ulx", "removegroup", group ) end,
+			"Cancel",
+			nil,
+			{ danger = true }
+		)
 	else
-		Derma_Query( "Are you sure you would like to remove the \"" .. group .. "\" group?", "XGUI WARNING",
-			"Remove", function()
-				RunConsoleCommand( "ulx", "removegroup", group ) end,
-			"Cancel", function() end )
+		xlib.confirm(
+			"Are you sure you would like to remove the \"" .. group .. "\" group?",
+			"Confirm Group Removal",
+			"Remove Group",
+			function() RunConsoleCommand( "ulx", "removegroup", group ) end,
+			"Cancel",
+			nil,
+			{ danger = true }
+		)
 	end
 end
 
 ---------------------------------------
-------Groups Panel 3 (Teams Management)
+-- View 3: Teams Management (pnlG3)
 ---------------------------------------
-groups.pnlG3 = xlib.makepanel{ y=130, w=405, h=205, parent=groups.clippanelb }
-groups.pnlG3:SetVisible( false )
-function groups.pnlG3:Open()
-	if groups.pnlG4:IsVisible() then
-		groups.accessbutton:SetText( "Manage Permissions >>" )
-		groups.pnlG4:Close()
+groups.pnlG3 = viewTeams
+local tmLeft = xlib.makepanel{ dock = LEFT, w = 210, dockmargin = { 0, 0, 10, 0 }, dockpadding = { 10, 10, 10, 10 }, card = true, parent = viewTeams }
+xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 6 }, label = "Teams", font = "XGUI_Header", parent = tmLeft }
+
+local tmBtnBar = xlib.makepanel{ dock = BOTTOM, h = 58, dockmargin = { 0, 6, 0, 0 }, transparent = true, parent = tmLeft }
+local tmRow1 = xlib.makepanel{ dock = TOP, h = 26, dockmargin = { 0, 0, 0, 4 }, transparent = true, parent = tmBtnBar }
+local tmRow2 = xlib.makepanel{ dock = TOP, h = 26, transparent = true, parent = tmBtnBar }
+
+local function checkNewTeamExists( name, number )
+	for _, v in ipairs( xgui.data.teams ) do
+		if v.name == name .. number then
+			name, number = checkNewTeamExists( name, number == "" and 1 or number + 1 )
+			break
+		end
 	end
-	self:openAnim()
+	return name, number
 end
-function groups.pnlG3:Close()
-	self:closeAnim()
+
+xlib.makebutton{ dock = FILL, dockmargin = { 0, 0, 4, 0 }, variant = "primary", label = "Create New", parent = tmRow1 }.DoClick = function()
+	local teamname, number = checkNewTeamExists( "New_Team", "" )
+	RunConsoleCommand( "xgui", "createTeam", teamname .. number, 255, 255, 255 )
 end
-groups.teamlist = xlib.makelistview{ x=5, y=5, w=100, h=155, headerheight=0, parent=groups.pnlG3 }
+groups.upbtn = xlib.makebutton{ dock = RIGHT, w = 28, icon = "icon16/bullet_arrow_up.png", centericon = true, disabled = true, parent = tmRow1 }
+groups.upbtn.DoClick = function( self )
+	self:SetDisabled( true )
+	local lineID = groups.teamlist:GetSelectedLine()
+	RunConsoleCommand( "xgui", "updateTeamValue", groups.teamlist.Lines[lineID]:GetColumnText( 1 ), "order", lineID - 1 )
+	RunConsoleCommand( "xgui", "updateTeamValue", groups.teamlist.Lines[lineID - 1]:GetColumnText( 1 ), "order", lineID, "true" )
+end
+
+groups.teamdelete = xlib.makebutton{ dock = FILL, dockmargin = { 0, 0, 4, 0 }, variant = "danger", label = "Delete", disabled = true, parent = tmRow2 }
+groups.teamdelete.DoClick = function()
+	local team = groups.teamlist:GetSelected()[1]:GetColumnText( 1 )
+	xlib.confirm(
+		"Are you sure you would like to remove the \"" .. team .. "\" team?",
+		"Confirm Team Removal",
+		"Remove Team",
+		function() RunConsoleCommand( "xgui", "removeTeam", team ) end,
+		"Cancel",
+		nil,
+		{ danger = true }
+	)
+end
+groups.downbtn = xlib.makebutton{ dock = RIGHT, w = 28, icon = "icon16/bullet_arrow_down.png", centericon = true, disabled = true, parent = tmRow2 }
+groups.downbtn.DoClick = function( self )
+	self:SetDisabled( true )
+	local lineID = groups.teamlist:GetSelectedLine()
+	RunConsoleCommand( "xgui", "updateTeamValue", groups.teamlist.Lines[lineID]:GetColumnText( 1 ), "order", lineID + 1 )
+	RunConsoleCommand( "xgui", "updateTeamValue", groups.teamlist.Lines[lineID + 1]:GetColumnText( 1 ), "order", lineID, "true" )
+end
+
+groups.teamlist = xlib.makelistview{ dock = FILL, headerheight = 0, rowheight = 24, parent = tmLeft }
 groups.teamlist:AddColumn( "Teams" )
+
+local tmMid = xlib.makepanel{ dock = LEFT, w = 250, dockmargin = { 0, 0, 10, 0 }, dockpadding = { 10, 10, 10, 10 }, card = true, parent = viewTeams }
+xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 6 }, label = "Modifiers", font = "XGUI_Header", parent = tmMid }
+
+local tmModBtns = xlib.makepanel{ dock = BOTTOM, h = 28, dockmargin = { 0, 6, 0, 0 }, transparent = true, parent = tmMid }
+groups.teammodadd = xlib.makebutton{ dock = LEFT, w = 110, h = 28, label = "Add...", disabled = true, parent = tmModBtns }
+groups.teammodremove = xlib.makebutton{ dock = RIGHT, w = 110, h = 28, label = "Remove", disabled = true, parent = tmModBtns }
+
+groups.teammodifiers = xlib.makelistview{ dock = FILL, rowheight = 24, headerheight = 24, parent = tmMid }
+groups.teammodifiers:AddColumn( "Modifier" ).DoClick = function() end
+groups.teammodifiers:AddColumn( "Value" ).DoClick = function() end
+
+local tmRight = xlib.makepanel{ dock = FILL, dockpadding = { 12, 10, 12, 10 }, card = true, parent = viewTeams }
+xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 8 }, label = "Edit Modifier", font = "XGUI_Header", parent = tmRight }
+groups.teammodspace = xlib.makelistlayout{ dock = FILL, padding = 2, parent = tmRight, enablescroll = true }
+
+viewTeams.PerformLayout = function( self, w, h )
+	if w <= 0 then return end
+	local lw = math.Clamp( math.floor( w * 0.27 ), 140, 220 )
+	local mw = math.Clamp( math.floor( w * 0.33 ), 165, 260 )
+	if tmLeft:GetWide() ~= lw then tmLeft:SetWide( lw ) end
+	if tmMid:GetWide() ~= mw then tmMid:SetWide( mw ) end
+end
+
 groups.teamlist.OnRowSelected = function( self, LineID, Line )
-	local team = Line:GetColumnText(1)
+	local team = Line:GetColumnText( 1 )
 	groups.teamdelete:SetDisabled( false )
 	groups.upbtn:SetDisabled( LineID == 1 )
 	groups.downbtn:SetDisabled( LineID == #self.Lines )
 	groups.teammodadd:SetDisabled( false )
 
-	local lastmod = groups.teammodifiers:GetSelectedLine() and groups.teammodifiers:GetSelected()[1]:GetColumnText(1)
+	local lastmod = groups.teammodifiers:GetSelectedLine() and groups.teammodifiers:GetSelected()[1]:GetColumnText( 1 )
 	groups.teammodifiers:Clear()
 	for _, chteam in pairs( xgui.data.teams ) do
 		if chteam.name == team then
@@ -359,62 +610,23 @@ groups.teamlist.OnRowSelected = function( self, LineID, Line )
 	end
 end
 
-local function checkNewTeamExists( name, number )
-	for _, v in ipairs( xgui.data.teams ) do
-		if v.name == name .. number then
-			name, number = checkNewTeamExists( name, number == "" and 1 or number+1 )
-			break
-		end
-	end
-	return name, number
-end
-
-xlib.makebutton{ x=5, y=160, w=80, label="Create New", parent=groups.pnlG3 }.DoClick = function()
-	local teamname, number = checkNewTeamExists( "New_Team", "" )
-	RunConsoleCommand( "xgui", "createTeam", teamname..number, 255, 255, 255 )
-end
-groups.teamdelete = xlib.makebutton{ x=5, y=180, w=80, label="Delete", disabled=true, parent=groups.pnlG3 }
-groups.teamdelete.DoClick = function()
-	local team = groups.teamlist:GetSelected()[1]:GetColumnText(1)
-	Derma_Query( "Are you sure you would like to remove the \"" .. team .. "\" team?", "XGUI WARNING",
-		"Remove", function() RunConsoleCommand( "xgui", "removeTeam", team ) end,
-		"Cancel", function() end )
-end
-groups.upbtn = xlib.makebutton{ x=85, y=160, w=20, icon="icon16/bullet_arrow_up.png", centericon=true, disabled=true, parent=groups.pnlG3 }
-groups.upbtn.DoClick = function( self )
-	self:SetDisabled( true )
-	local lineID = groups.teamlist:GetSelectedLine()
-	RunConsoleCommand( "xgui", "updateTeamValue",  groups.teamlist.Lines[lineID]:GetColumnText(1), "order", lineID-1 )
-	RunConsoleCommand( "xgui", "updateTeamValue",  groups.teamlist.Lines[lineID-1]:GetColumnText(1), "order", lineID, "true" )
-end
-groups.downbtn = xlib.makebutton{ x=85, y=180, w=20, icon="icon16/bullet_arrow_down.png", centericon=true, disabled=true, parent=groups.pnlG3 }
-groups.downbtn.DoClick = function( self )
-	self:SetDisabled( true )
-	local lineID = groups.teamlist:GetSelectedLine()
-	RunConsoleCommand( "xgui", "updateTeamValue",  groups.teamlist.Lines[lineID]:GetColumnText(1), "order", lineID+1 )
-	RunConsoleCommand( "xgui", "updateTeamValue",  groups.teamlist.Lines[lineID+1]:GetColumnText(1), "order", lineID, "true" )
-end
-groups.teammodifiers = xlib.makelistview{ x=110, y=5, h=175, w=150, parent=groups.pnlG3 }
-groups.teammodifiers:AddColumn( "Modifiers" ).DoClick = function() end
-groups.teammodifiers:AddColumn( "Value" ).DoClick = function() end
 groups.teammodifiers.OnRowSelected = function( self, LineID, Line )
-	groups.teammodremove:SetDisabled( Line:GetColumnText(1) == "name" or Line:GetColumnText(1) == "color" )
+	groups.teammodremove:SetDisabled( Line:GetColumnText( 1 ) == "name" or Line:GetColumnText( 1 ) == "color" )
 	groups.teammodspace:Clear()
-	local applybtn = xlib.makebutton{ label="Apply", parent=groups.teammodspace }
-	if Line:GetColumnText(3) ~= "number" then
-		if Line:GetColumnText(1) == "name" then
-			groups.teamctrl = xlib.maketextbox{ selectall=true, text=Line:GetColumnText(2), parent=groups.teammodspace }
-			groups.teamctrl.OnEnter = function()
-				applybtn.DoClick()
-			end
+	local applybtn = xlib.makebutton{ h = 30, variant = "primary", label = "Apply", parent = groups.teammodspace }
+	applybtn:DockMargin( 0, 8, 0, 0 )
+	if Line:GetColumnText( 3 ) ~= "number" then
+		if Line:GetColumnText( 1 ) == "name" then
+			groups.teamctrl = xlib.maketextbox{ h = 28, selectall = true, text = Line:GetColumnText( 2 ), parent = groups.teammodspace }
+			groups.teamctrl.OnEnter = function() applybtn.DoClick() end
 			groups.teammodspace:Add( groups.teamctrl )
-		elseif Line:GetColumnText(1) == "color" then
-			groups.teamctrl = xlib.makecolorpicker{ parent=groups.teammodspace }
-			local tempcolor = string.Explode( " ", Line:GetColumnText(2) )
+		elseif Line:GetColumnText( 1 ) == "color" then
+			groups.teamctrl = xlib.makecolorpicker{ parent = groups.teammodspace }
+			local tempcolor = string.Explode( " ", Line:GetColumnText( 2 ) )
 			groups.teamctrl:SetColor( Color( tempcolor[1], tempcolor[2], tempcolor[3] ) )
 			groups.teammodspace:Add( groups.teamctrl )
-		elseif Line:GetColumnText(1) == "model" then
-			groups.teamctrl = xlib.maketextbox{ selectall=true, text=Line:GetColumnText(2), parent=groups.teammodspace }
+		elseif Line:GetColumnText( 1 ) == "model" then
+			groups.teamctrl = xlib.maketextbox{ h = 28, selectall = true, text = Line:GetColumnText( 2 ), parent = groups.teammodspace }
 			groups.teamctrl.OnEnter = function( self )
 				applybtn.DoClick()
 				for _, item in ipairs( groups.modelList.Items ) do
@@ -428,7 +640,7 @@ groups.teammodifiers.OnRowSelected = function( self, LineID, Line )
 			groups.modelList = vgui.Create( "DModelSelect" )
 			groups.updateModelPanel()
 			for _, item in ipairs( groups.modelList.Items ) do
-				if item.ConVars == Line:GetColumnText(2) or item.Model == Line:GetColumnText(2) then
+				if item.ConVars == Line:GetColumnText( 2 ) or item.Model == Line:GetColumnText( 2 ) then
 					groups.modelList:SelectPanel( item )
 					break
 				end
@@ -440,39 +652,35 @@ groups.teammodifiers.OnRowSelected = function( self, LineID, Line )
 			groups.teammodspace:Add( groups.modelList )
 		end
 	else
-		local defvalues = xgui.allowedTeamModifiers[Line:GetColumnText(1)]
+		local defvalues = xgui.allowedTeamModifiers[Line:GetColumnText( 1 )]
 		if type( defvalues ) ~= "table" then defvalues = { defvalues } end
-		groups.teamctrl = xlib.makeslider{ min=defvalues[2] or 0, max=defvalues[3] or 2000, decimal=defvalues[4], value=tonumber( Line:GetColumnText(2) ), label=Line:GetColumnText(1), parent=groups.teammodspace }
-		groups.teamctrl.OnEnter = function( self )
-			applybtn.DoClick()
-		end
+		groups.teamctrl = xlib.makeslider{ min = defvalues[2] or 0, max = defvalues[3] or 2000, decimal = defvalues[4], value = tonumber( Line:GetColumnText( 2 ) ), label = Line:GetColumnText( 1 ), parent = groups.teammodspace }
+		groups.teamctrl.OnEnter = function() applybtn.DoClick() end
 		groups.teammodspace:Add( groups.teamctrl )
 	end
 	applybtn.DoClick = function()
-		if Line:GetColumnText(1) == "color" then
+		if Line:GetColumnText( 1 ) == "color" then
 			local col = groups.teamctrl:GetColor()
-			RunConsoleCommand( "xgui", "updateTeamValue", groups.teamlist:GetSelected()[1]:GetColumnText(1), Line:GetColumnText(1), col.r, col.g, col.b )
+			RunConsoleCommand( "xgui", "updateTeamValue", groups.teamlist:GetSelected()[1]:GetColumnText( 1 ), Line:GetColumnText( 1 ), col.r, col.g, col.b )
 		else
-			if Line:GetColumnText(1) == "name" then --Check if a team by this name already exists!
+			if Line:GetColumnText( 1 ) == "name" then
 				for _, v in ipairs( xgui.data.teams ) do
 					if v.name == groups.teamctrl:GetValue() then return end
 				end
 			end
-			RunConsoleCommand( "xgui", "updateTeamValue", groups.teamlist:GetSelected()[1]:GetColumnText(1), Line:GetColumnText(1), groups.teamctrl:GetValue() )
+			RunConsoleCommand( "xgui", "updateTeamValue", groups.teamlist:GetSelected()[1]:GetColumnText( 1 ), Line:GetColumnText( 1 ), groups.teamctrl:GetValue() )
 		end
 	end
-	if Line:GetColumnText(1) ~= "model" then
+	if Line:GetColumnText( 1 ) ~= "model" then
 		groups.teammodspace:Add( applybtn )
 	else
-		applybtn:SetSize(0,0)
+		applybtn:SetSize( 0, 0 )
 		groups.teammodspace:Add( applybtn )
 	end
 end
 
---Default, Min, Max, Decimals
 xgui.allowedTeamModifiers = {
 	armor = { 0, 0, 255 },
-	--crouchedWalkSpeed = 0.6, --Pointless setting?
 	deaths = { 0, -2048, 2047 },
 	duckSpeed = { 0.3, 0, 10, 2 },
 	frags = { 0, -2048, 2047 },
@@ -480,38 +688,32 @@ xgui.allowedTeamModifiers = {
 	health = { 100, 1, 2000 },
 	jumpPower = 200,
 	maxHealth = 100,
-	--maxSpeed = 250, --Pointless setting?
 	model = "scientist",
 	runSpeed = { 500, 1, nil },
 	stepSize = { 18, 0, 512, 2 },
 	unDuckSpeed = { 0.2, 0, 10, 2 },
-	walkSpeed = { 250, 1, nil } }
+	walkSpeed = { 250, 1, nil }
+}
 
-groups.teammodadd = xlib.makebutton{ x=110, y=180, w=75, label="Add..", disabled=true, parent=groups.pnlG3 }
 groups.teammodadd.DoClick = function()
 	local selectedItem = groups.teamlist:GetSelected()[1]
-	if selectedItem == nil then
-		return
-	end
-	local team = selectedItem:GetColumnText(1)
+	if selectedItem == nil then return end
+	local team = selectedItem:GetColumnText( 1 )
 	local teamdata
-	for i, v in pairs( xgui.data.teams ) do
+	for _, v in pairs( xgui.data.teams ) do
 		if v.name == team then teamdata = v end
 	end
 
 	local allowedSorted = {}
-	for k,_ in pairs(xgui.allowedTeamModifiers) do table.insert(allowedSorted, k) end
-	table.sort( allowedSorted, function( a,b ) return string.lower( a ) < string.lower( b ) end )
+	for k, _ in pairs( xgui.allowedTeamModifiers ) do table.insert( allowedSorted, k ) end
+	table.sort( allowedSorted, function( a, b ) return string.lower( a ) < string.lower( b ) end )
 
 	local menu = DermaMenu()
-	menu:SetSkin(xgui.settings.skin)
+	menu:SetSkin( xgui.settings.skin )
 	for _, allowedname in pairs( allowedSorted ) do
 		local add = true
-		for name, data in pairs( teamdata ) do
-			if name == allowedname then
-				add = false
-				break
-			end
+		for name, _ in pairs( teamdata ) do
+			if name == allowedname then add = false break end
 		end
 		if add then
 			local def = xgui.allowedTeamModifiers[allowedname]
@@ -521,119 +723,21 @@ groups.teammodadd.DoClick = function()
 	end
 	menu:Open()
 end
-groups.teammodremove = xlib.makebutton{ x=185, y=180, w=75, label="Remove", disabled=true, parent=groups.pnlG3 }
+
 groups.teammodremove.DoClick = function()
 	local selectedItem = groups.teamlist:GetSelected()[1]
-	if selectedItem == nil then
-		return
-	end
-	local team = selectedItem:GetColumnText(1)
-	local modifier = groups.teammodifiers:GetSelected()[1]:GetColumnText(1)
+	if selectedItem == nil then return end
+	local team = selectedItem:GetColumnText( 1 )
+	local modifier = groups.teammodifiers:GetSelected()[1]:GetColumnText( 1 )
 	RunConsoleCommand( "xgui", "updateTeamValue", team, modifier, "" )
 end
-groups.teammodspace = xlib.makelistlayout{ x=265, y=5, w=135, h=195, padding=1, parent=groups.pnlG3, enablescroll=false }
-
-----------------------------------------
-------Groups Panel 4 (Access Management)
-----------------------------------------
-groups.pnlG4 = xlib.makepanel{ y=130, w=200, h=335, parent=groups.clippanelb }
-groups.pnlG4:SetVisible( false )
-function groups.pnlG4:Open()
-	if groups.pnlG3:IsVisible() then
-		groups.teambutton:SetText( "Manage Teams >>" )
-		groups.pnlG3:Close()
-	end
-	self:openAnim()
-	if groups.selcmd then
-		if ULib.cmds.translatedCmds[groups.selcmd] and #ULib.cmds.translatedCmds[groups.selcmd].args > 1 then
-			groups.pnlG5:Open( groups.selcmd )
-		else
-			groups.selcmd = nil
-			groups.pnlG5:Close()
-		end
-	end
-end
-function groups.pnlG4:Close()
-	if groups.pnlG5:IsVisible() then
-		groups.pnlG5:Close()
-	end
-	self:closeAnim()
-end
-xlib.makelabel{ x=5, y=5, label="Has access to:", parent=groups.pnlG4 }
-groups.accesses = xlib.makelistlayout{ x=5, y=20, w=190, h=310, padding=1, spacing=1, parent=groups.pnlG4 }
-
-groups.access_cats = {}
-groups.access_lines = {}
-function groups.populateAccesses()
-	if ULib.ucl.groups[groups.list:GetValue()] then
-		local group = groups.list:GetValue()
-		for access, line in pairs( groups.access_lines ) do
-			--First, check through the group's allows and see if the access exists.
-			local foundAccess, fromGroup, restrictionString = groups.groupHasAccess( group, access )
-			--If found, then skip inheritance check and move along.
-			if foundAccess then
-				line.Columns[2]:SetDisabled( false )
-			else --Access was not given to the group, check for inherited groups!
-				foundAccess, fromGroup, restrictionString = groups.checkInheritedAccess( ULib.ucl.groups[group].inherit_from, access )
-				line.Columns[2]:SetDisabled( foundAccess )
-			end
-			line.Columns[1]:SetColor((foundAccess and (restrictionString ~= "" and restrictionString ~= "*")) and SKIN.text_highlight or SKIN.text_dark )
-			line.Columns[1]:SetAlpha( foundAccess and 255 or 128 )
-			line.Columns[2]:SetValue( foundAccess )
-			line:SetColumnText( 3, restrictionString )
-			line:SetColumnText( 4, fromGroup )
-			if groups.selcmd == line:GetColumnText(1) then
-				if ( groups.access_lines[groups.selcmd].Columns[2].disabled or fromGroup ) or line:GetColumnText(3) ~= restrictionString then
-					groups.populateRestrictionArgs( line:GetColumnText(1), restrictionString )
-				end
-			end
-		end
-	end
-end
-
-function groups.groupHasAccess( group, access )
-	for k, v in pairs( ULib.ucl.groups[group].allow ) do
-		if v == access then --This means there is no restriction tag
-			return true, group, ""
-		elseif k == access then
-			return true, group, v
-		end
-	end
-	return false, ""
-end
-
-function groups.checkInheritedAccess( group, access )
-	if ULib.ucl.groups[group] then
-		local foundAccess, fromGroup, restrictionString = groups.groupHasAccess( group, access )
-		if foundAccess then
-			return foundAccess, group, restrictionString
-		else
-			return groups.checkInheritedAccess( ULib.ucl.groups[group].inherit_from, access )
-		end
-	else
-		return false, "", ""
-	end
-end
 
 ---------------------------------------------
-------Groups Panel 5 (Restriction Management)
+-- Argument Restriction Builder
 ---------------------------------------------
-groups.pnlG5 = xlib.makepanel{ y=130, w=200, h=335, parent=groups.clippanelc }
-groups.pnlG5:SetVisible( false )
-function groups.pnlG5:Open( cmd, accessStr )
-	xlib.addToAnimQueue( groups.populateRestrictionArgs, cmd, accessStr )
-	self:openAnim()
-end
-function groups.pnlG5:Close()
-	if self:IsVisible() then
-		self:closeAnim()
-	end
-end
-groups.rArgList = xlib.makelistlayout{ x=5, y=20, w=190, h=308, parent=groups.pnlG5 }
-xlib.makelabel{ x=5, y=5, label="Restrict command arguments:", parent=groups.pnlG5 }
-
 function groups.populateRestrictionArgs( cmd, accessStr )
-	if not accessStr then accessStr = groups.access_lines[cmd]:GetColumnText(3) end
+	if not groups.access_lines[cmd] then return end
+	if not accessStr then accessStr = groups.access_lines[cmd]:GetColumnText( 3 ) end
 
 	groups.rArgList:Clear()
 
@@ -641,29 +745,26 @@ function groups.populateRestrictionArgs( cmd, accessStr )
 	if restrictions[1] == "" then restrictions[1] = nil end
 
 	local argnum = 0
-	for i, arg in ipairs( ULib.cmds.translatedCmds[cmd].args ) do
+	for _, arg in ipairs( ULib.cmds.translatedCmds[cmd].args ) do
 		if not arg.type.invisible then
 			argnum = argnum + 1
 			if not arg.invisible then
 				local hasrestriction = ( restrictions[argnum] ~= nil and restrictions[argnum] ~= "*" )
 				local outCat
-				---Player(s) Argument---
 				if arg.type == ULib.cmds.PlayerArg or arg.type == ULib.cmds.PlayersArg then
 					local ignoreCanTarget = ( restrictions[argnum] and string.sub( restrictions[argnum], 1, 1 ) == "$" )
-					local outPanel = xlib.makepanel{ h=50 }
+					local outPanel = xlib.makepanel{ h = 58 }
 					outPanel.type = "ply"
-					outPanel.cantarget = xlib.makecheckbox{ x=5, y=5, label="Ignore can_target", value=ignoreCanTarget or 0, parent=outPanel }
-					outPanel.txtfield = xlib.maketextbox{ x=5, y=25, w=170, text=ignoreCanTarget and string.sub( restrictions[argnum], 2 ) or restrictions[argnum] or "*", parent=outPanel }
-					--Handle change in width due to scrollbar
+					outPanel.cantarget = xlib.makecheckbox{ x = 6, y = 6, label = "Ignore can_target", value = ignoreCanTarget or 0, parent = outPanel }
+					outPanel.txtfield = xlib.maketextbox{ x = 6, y = 28, w = 200, h = 24, text = ignoreCanTarget and string.sub( restrictions[argnum], 2 ) or restrictions[argnum] or "*", parent = outPanel }
 					local tempfunc = outPanel.PerformLayout
 					outPanel.PerformLayout = function( self )
-						tempfunc( self )
-						outPanel.txtfield:SetWide( self:GetWide()-10 )
+						if tempfunc then tempfunc( self ) end
+						outPanel.txtfield:SetWide( self:GetWide() - 12 )
 					end
-					outCat = xlib.makecat{ label="Restrict " .. (arg.hint or "player(s)"), w=180, checkbox=true, expanded=hasrestriction, contents=outPanel, parent=xgui.null }
-				---Number Argument---
+					outCat = xlib.makecat{ label = "Restrict " .. ( arg.hint or "player(s)" ), w = 210, checkbox = true, expanded = hasrestriction, contents = outPanel, parent = xgui.null }
 				elseif arg.type == ULib.cmds.NumArg then
-					local outPanel = xlib.makepanel{ h=85 }
+					local outPanel = xlib.makepanel{ h = 98 }
 					local rmin, rmax
 					if hasrestriction and hasrestriction ~= "*" then
 						local temp = restrictions[argnum] and string.Split( restrictions[argnum], ":" ) or ""
@@ -671,11 +772,10 @@ function groups.populateRestrictionArgs( cmd, accessStr )
 						rmax = temp[2]
 						if rmax == nil then rmax = rmin end
 					end
-					outPanel.hasmin = xlib.makecheckbox{ x=5, y=8, value=( rmin~=nil ), parent=outPanel }
-					outPanel.hasmax = xlib.makecheckbox{ x=5, y=48, value=( rmax~=nil ), parent=outPanel }
+					outPanel.hasmin = xlib.makecheckbox{ x = 6, y = 8, value = ( rmin ~= nil ), parent = outPanel }
+					outPanel.hasmax = xlib.makecheckbox{ x = 6, y = 54, value = ( rmax ~= nil ), parent = outPanel }
 					if table.HasValue( arg, ULib.cmds.allowTimeString ) then
 						outPanel.type = "time"
-
 						local irmin, vrmin = ULib.cmds.NumArg.getTime( rmin )
 						local iargmin, vargmin = ULib.cmds.NumArg.getTime( arg.min )
 						local irmax, vrmax = ULib.cmds.NumArg.getTime( rmax )
@@ -683,80 +783,68 @@ function groups.populateRestrictionArgs( cmd, accessStr )
 
 						local curinterval = ( irmin or iargmin or "Permanent" )
 						local curval = vrmin or vargmin or 0
-						outPanel.min = xlib.makeslider{ x=25, y=25, w=150, label="<--->", min=( vargmin or 0 ), max=( vargmax or 100 ), value=curval, decimal=0, disabled=( curinterval=="Permanent" ), parent=outPanel }
-						outPanel.min:SetValue( curval ) --Set the value of the textentry manually to show decimals even though decimal=0.
-						outPanel.minterval = xlib.makecombobox{ x=105, y=5, w=50, text=curinterval, choices={ "Permanent", "Minutes", "Hours", "Days", "Weeks", "Years" }, disabled=( rmin==nil ), parent=outPanel }
-						outPanel.minterval.OnSelect = function( self, index, value, data )
-							outPanel.min:SetDisabled( value == "Permanent" )
-						end
+						outPanel.min = xlib.makeslider{ x = 26, y = 28, w = 180, label = "<--->", min = ( vargmin or 0 ), max = ( vargmax or 100 ), value = curval, decimal = 0, disabled = ( curinterval == "Permanent" ), parent = outPanel }
+						outPanel.min:SetValue( curval )
+						outPanel.minterval = xlib.makecombobox{ x = 110, y = 4, w = 95, h = 22, text = curinterval, choices = { "Permanent", "Minutes", "Hours", "Days", "Weeks", "Years" }, disabled = ( rmin == nil ), parent = outPanel }
+						outPanel.minterval.OnSelect = function( self, index, value ) outPanel.min:SetDisabled( value == "Permanent" ) end
 						outPanel.hasmin.OnChange = function( self, bVal )
 							outPanel.min:SetDisabled( not bVal or outPanel.minterval:GetValue() == "Permanent" )
 							outPanel.minterval:SetDisabled( not bVal )
 						end
 
-						local curinterval = ( irmax or iargmax or "Permanent" )
-						local curval = vrmax or vargmax or 0
-						outPanel.max = xlib.makeslider{ x=25, y=65, w=150, label="<--->", min=( vargmin or 0 ), max=( vargmax or 100 ), value=curval, decimal=0, disabled=( curinterval=="Permanent" ), parent=outPanel }
-						outPanel.max:SetValue( curval )
-						outPanel.maxterval = xlib.makecombobox{ x=105, y=45, w=50, text=curinterval, choices={ "Permanent", "Minutes", "Hours", "Days", "Weeks", "Years" }, disabled=( rmax==nil ), parent=outPanel }
-						outPanel.maxterval.OnSelect = function( self, index, value, data )
-							outPanel.max:SetDisabled( value == "Permanent" )
-						end
+						local curinterval2 = ( irmax or iargmax or "Permanent" )
+						local curval2 = vrmax or vargmax or 0
+						outPanel.max = xlib.makeslider{ x = 26, y = 74, w = 180, label = "<--->", min = ( vargmin or 0 ), max = ( vargmax or 100 ), value = curval2, decimal = 0, disabled = ( curinterval2 == "Permanent" ), parent = outPanel }
+						outPanel.max:SetValue( curval2 )
+						outPanel.maxterval = xlib.makecombobox{ x = 110, y = 50, w = 95, h = 22, text = curinterval2, choices = { "Permanent", "Minutes", "Hours", "Days", "Weeks", "Years" }, disabled = ( rmax == nil ), parent = outPanel }
+						outPanel.maxterval.OnSelect = function( self, index, value ) outPanel.max:SetDisabled( value == "Permanent" ) end
 						outPanel.hasmax.OnChange = function( self, bVal )
 							outPanel.max:SetDisabled( not bVal or outPanel.maxterval:GetValue() == "Permanent" )
 							outPanel.maxterval:SetDisabled( not bVal )
 						end
 
-						xlib.makelabel{ x=25, y=8, label="Limit Minimum", parent=outPanel }
-						xlib.makelabel{ x=25, y=48, label="Limit Maximum", parent=outPanel }
+						xlib.makelabel{ x = 26, y = 8, label = "Min Limit", font = "XGUI_Small", parent = outPanel }
+						xlib.makelabel{ x = 26, y = 54, label = "Max Limit", font = "XGUI_Small", parent = outPanel }
 
-						--Handle change in width due to scrollbar
 						local tempfunc = outPanel.PerformLayout
 						outPanel.PerformLayout = function( self )
-							tempfunc( self )
-							local w = self:GetWide() - 10
-							outPanel.min:SetWide( w-15 )
-							outPanel.max:SetWide( w-15 )
-							outPanel.minterval:SetWide( w-95 )
-							outPanel.maxterval:SetWide( w-95 )
+							if tempfunc then tempfunc( self ) end
+							local w = self:GetWide() - 12
+							outPanel.min:SetWide( w - 20 )
+							outPanel.max:SetWide( w - 20 )
+							outPanel.minterval:SetWide( math.max( 60, w - 104 ) )
+							outPanel.maxterval:SetWide( math.max( 60, w - 104 ) )
 						end
 					else
 						outPanel.type = "num"
-						outPanel.min = xlib.makeslider{ x=25, y=5, w=150, value=( rmin or arg.min or 0 ), min=( arg.min or 0 ), max=( arg.max or 100 ), label="Min", disabled=( rmin==nil ), parent=outPanel }
-						outPanel.max = xlib.makeslider{ x=25, y=30, w=150, value=( rmax or arg.max or 100 ), min=( arg.min or 0 ), max=( arg.max or 100 ), label="Max", disabled=( rmax==nil ), parent=outPanel }
-						outPanel.hasmax:SetPos( 5,33 )
-						outPanel:SetHeight( 55 )
-						outPanel.hasmin.OnChange = function( self, bVal )
-							outPanel.min:SetDisabled( not bVal )
-						end
-						outPanel.hasmax.OnChange = function( self, bVal )
-							outPanel.max:SetDisabled( not bVal )
-						end
+						outPanel.min = xlib.makeslider{ x = 26, y = 6, w = 180, value = ( rmin or arg.min or 0 ), min = ( arg.min or 0 ), max = ( arg.max or 100 ), label = "Min", disabled = ( rmin == nil ), parent = outPanel }
+						outPanel.max = xlib.makeslider{ x = 26, y = 34, w = 180, value = ( rmax or arg.max or 100 ), min = ( arg.min or 0 ), max = ( arg.max or 100 ), label = "Max", disabled = ( rmax == nil ), parent = outPanel }
+						outPanel.hasmax:SetPos( 6, 36 )
+						outPanel:SetHeight( 64 )
+						outPanel.hasmin.OnChange = function( self, bVal ) outPanel.min:SetDisabled( not bVal ) end
+						outPanel.hasmax.OnChange = function( self, bVal ) outPanel.max:SetDisabled( not bVal ) end
 
-						--Handle change in width due to scrollbar
 						local tempfunc = outPanel.PerformLayout
 						outPanel.PerformLayout = function( self )
-							tempfunc( self )
-							local w = self:GetWide() - 10
-							outPanel.min:SetWide( w-20 )
-							outPanel.max:SetWide( w-20 )
+							if tempfunc then tempfunc( self ) end
+							local w = self:GetWide() - 12
+							outPanel.min:SetWide( w - 20 )
+							outPanel.max:SetWide( w - 20 )
 						end
 					end
 
-					outCat = xlib.makecat{ label="Restrict " .. ( arg.hint or "number value" ), w=180, checkbox=true, expanded=hasrestriction, contents=outPanel, parent=xgui.null }
-				---Bool Argument---
+					outCat = xlib.makecat{ label = "Restrict " .. ( arg.hint or "number value" ), w = 210, checkbox = true, expanded = hasrestriction, contents = outPanel, parent = xgui.null }
 				elseif arg.type == ULib.cmds.BoolArg then
-					local outPanel = xlib.makepanel{ h=25 }
+					local outPanel = xlib.makepanel{ h = 30 }
 					outPanel.type = "bool"
-					outPanel.checkbox = xlib.makecheckbox{ x=5, y=5, value=restrictions[argnum] or false, label="Must be: True (1), False (0)", parent=outPanel }
-					outCat = xlib.makecat{ label="Restrict " .. ( arg.hint or "bool value" ), w=180, checkbox=true, expanded=hasrestriction, contents=outPanel, parent=xgui.null }
-				---String Argument---
+					outPanel.checkbox = xlib.makecheckbox{ x = 6, y = 6, value = restrictions[argnum] or false, label = "Must be: True (1) / False (0)", parent = outPanel }
+					outCat = xlib.makecat{ label = "Restrict " .. ( arg.hint or "bool value" ), w = 210, checkbox = true, expanded = hasrestriction, contents = outPanel, parent = xgui.null }
 				elseif arg.type == ULib.cmds.StringArg then
-					local outPanel = xlib.makepanel{ h=200 }
+					local outPanel = xlib.makepanel{ h = 212 }
 					outPanel.type = "str"
-					outPanel.list = xlib.makelistview{ x=5, y=5, w=170, h=150, multiselect=false, parent=outPanel }
-					outPanel.list:AddColumn( "Whitelist String Values" )
-					outPanel.textbox = xlib.maketextbox{ x=5, y=155, w=170, parent=outPanel, selectall=true }
+					outPanel.list = xlib.makelistview{ x = 6, y = 6, w = 198, h = 148, multiselect = false, parent = outPanel }
+					outPanel.list:AddColumn( "Whitelist Values" )
+					outPanel.textbox = xlib.maketextbox{ x = 6, y = 158, w = 198, h = 24, parent = outPanel, selectall = true }
 
 					local strings = {}
 					if restrictions[argnum] then strings = string.Split( restrictions[argnum], "," ) end
@@ -766,74 +854,70 @@ function groups.populateRestrictionArgs( cmd, accessStr )
 
 					outPanel.textbox.OnEnter = function( self )
 						if self:GetValue() ~= "" then
-							if not( string.find( self:GetValue(), "<" ) or string.find( self:GetValue(), ">" ) or string.find( self:GetValue(), "," ) ) then
+							if not ( string.find( self:GetValue(), "<" ) or string.find( self:GetValue(), ">" ) or string.find( self:GetValue(), "," ) ) then
 								local found = false
 								for _, l in ipairs( outPanel.list.Lines ) do
-									if l:GetColumnText(1) == self:GetValue() then
-										found = true
-									end
+									if l:GetColumnText( 1 ) == self:GetValue() then found = true end
 								end
 								if not found then
 									outPanel.list:AddLine( self:GetValue() )
 									self:SetText( "" )
 								else
-									Derma_Message( "This item already exists in the list!", "XGUI NOTICE" )
+									xlib.notice( "This item already exists in the list!", "XGUI Notice" )
 								end
 							else
-								Derma_Message( "You cannot use a string that contains the following characters: < > ,", "XGUI NOTICE" )
+								xlib.notice( "You cannot use a string that contains the following characters: < > ,", "XGUI Notice" )
 							end
 						end
 					end
-					outPanel.addButton = xlib.makebutton{ x=5, y=175, w=85, label="Add", parent=outPanel }
-					outPanel.addButton.DoClick = function( self )
-						outPanel.textbox:OnEnter()
-					end
-					outPanel.removeButton = xlib.makebutton{ x=90, y=175, w=85, label="Remove", disabled=true, parent=outPanel }
+					outPanel.addButton = xlib.makebutton{ x = 6, y = 184, w = 96, h = 24, label = "Add", parent = outPanel }
+					outPanel.addButton.DoClick = function() outPanel.textbox:OnEnter() end
+					outPanel.removeButton = xlib.makebutton{ x = 108, y = 184, w = 96, h = 24, label = "Remove", disabled = true, parent = outPanel }
 					outPanel.removeButton.DoClick = function( self )
 						outPanel.list:RemoveLine( outPanel.list:GetSelectedLine() )
 						self:SetDisabled( true )
 					end
-					outPanel.list.OnRowSelected = function( self, LineID, Line )
-						outPanel.removeButton:SetDisabled( false )
-					end
-					--Handle change in width due to scrollbar
+					outPanel.list.OnRowSelected = function() outPanel.removeButton:SetDisabled( false ) end
+
 					local tempfunc = outPanel.PerformLayout
 					outPanel.PerformLayout = function( self )
-						tempfunc( self )
-						local w = self:GetWide() - 10
-						outPanel.addButton:SetWide( w/2 )
-						outPanel.removeButton:SetWide( w/2 )
+						if tempfunc then tempfunc( self ) end
+						local w = self:GetWide() - 12
+						local half = math.floor( ( w - 4 ) * 0.5 )
+						outPanel.addButton:SetWide( half )
+						outPanel.removeButton:SetWide( half )
 						outPanel.list:SetWide( w )
 						outPanel.textbox:SetWide( w )
-						outPanel.removeButton:SetPos( (w/2)+5, 175 )
+						outPanel.removeButton:SetPos( 6 + half + 4, 184 )
 					end
-					outCat = xlib.makecat{ label="Restrict " .. ( arg.hint or "string value" ), w=180, padding=0, checkbox=true, expanded=hasrestriction, contents=outPanel, parent=xgui.null }
+					outCat = xlib.makecat{ label = "Restrict " .. ( arg.hint or "string value" ), w = 210, padding = 0, checkbox = true, expanded = hasrestriction, contents = outPanel, parent = xgui.null }
 				end
-				groups.rArgList:Add( outCat )
+				if outCat then
+					outCat:DockMargin( 0, 0, 0, 6 )
+					groups.rArgList:Add( outCat )
+				end
 			end
 		end
 	end
-	groups.applyButton = xlib.makebutton{ h=20, label="Apply restrictions", parent=groups.rArgList }
-	groups.applyButton.DoClick = function( self )
-		if ( groups.access_lines[cmd].Columns[2].disabled or groups.access_lines[cmd]:GetColumnText(4) == "" ) or outstr ~= accessStr then
-			RunConsoleCommand( "ulx", "groupallow", groups.list:GetValue(), cmd, groups.generateAccessString() )
-		end
+
+	groups.applyButton = xlib.makebutton{ h = 30, variant = "primary", label = "Apply Restrictions", parent = groups.rArgList }
+	groups.applyButton:DockMargin( 0, 6, 0, 4 )
+	groups.applyButton.DoClick = function()
+		RunConsoleCommand( "ulx", "groupallow", groups.list:GetValue(), cmd, groups.generateAccessString() )
 	end
 	groups.rArgList:Add( groups.applyButton )
 
 	if not groups.access_lines[cmd].Columns[2]:GetChecked() then
-		groups.applyButton:SetText( "Apply access + restrictions" )
+		groups.applyButton:SetText( "Apply Access + Restrictions" )
 	elseif groups.access_lines[cmd].Columns[2].disabled then
-		groups.applyInheritedButton = xlib.makebutton{ h=20, parent=groups.rArgList }
-		groups.applyInheritedButton.DoClick = function( self )
-			RunConsoleCommand( "ulx", "groupallow", groups.access_lines[cmd]:GetColumnText(4), cmd, groups.generateAccessString() )
+		groups.applyInheritedButton = xlib.makebutton{ h = 28, parent = groups.rArgList }
+		groups.applyInheritedButton.DoClick = function()
+			RunConsoleCommand( "ulx", "groupallow", groups.access_lines[cmd]:GetColumnText( 4 ), cmd, groups.generateAccessString() )
 		end
-		groups.applyButton:SetText( "Apply access + restrictions" )
-		groups.applyInheritedButton:SetText( "Apply restrictions at \"" .. groups.access_lines[cmd]:GetColumnText(4) .. "\" level" )
+		groups.applyButton:SetText( "Apply Access + Restrictions" )
+		groups.applyInheritedButton:SetText( "Apply at \"" .. groups.access_lines[cmd]:GetColumnText( 4 ) .. "\" level" )
 		groups.rArgList:Add( groups.applyInheritedButton )
 	end
-	groups.rArgList:SetSkin( xgui.settings.skin )  -- For some reason, skin doesn't update properly when this panel is recreated
-	groups.rArgList:SetSkin( "" )                  -- Set the skin back to "" so that future skin changes in client settings will apply
 end
 
 function groups.generateAccessString()
@@ -841,8 +925,7 @@ function groups.generateAccessString()
 	local outtmp = ""
 	for _, panel in ipairs( groups.rArgList:GetChildren() ) do
 		local pnl = panel.Contents
-
-		if panel.GetExpanded then --Weed out panels that we're not interested in
+		if panel.GetExpanded then
 			if panel:GetExpanded() then
 				if pnl.type == "ply" then
 					outstr = outstr .. outtmp .. " " .. ( pnl.cantarget:GetChecked() and "$" or "" ) .. ( pnl.txtfield:GetValue() ~= "" and pnl.txtfield:GetValue() or "*" )
@@ -856,13 +939,13 @@ function groups.generateAccessString()
 					end
 				elseif pnl.type == "time" then
 					if pnl.hasmin:GetChecked() or pnl.hasmax:GetChecked() then
-						if pnl.min:GetValue() == 0 then pnl.minterval:ChooseOptionID(1) end --Set to Permanent when 0 hours/mins/weeks/years is selected
-						if pnl.max:GetValue() == 0 then pnl.maxterval:ChooseOptionID(1) end
+						if pnl.min:GetValue() == 0 then pnl.minterval:ChooseOptionID( 1 ) end
+						if pnl.max:GetValue() == 0 then pnl.maxterval:ChooseOptionID( 1 ) end
 
-						local minchr = string.lower( pnl.minterval:GetValue():sub(1,1) )
+						local minchr = string.lower( pnl.minterval:GetValue():sub( 1, 1 ) )
 						if minchr == "m" or minchr == "p" then minchr = "" end
 
-						local maxchr = string.lower( pnl.maxterval:GetValue():sub(1,1) )
+						local maxchr = string.lower( pnl.maxterval:GetValue():sub( 1, 1 ) )
 						if maxchr == "m" or maxchr == "p" then maxchr = "" end
 
 						outstr = outstr .. outtmp .. " "
@@ -876,7 +959,6 @@ function groups.generateAccessString()
 					else
 						outtmp = outtmp .. " *"
 					end
-
 				elseif pnl.type == "bool" then
 					outstr = outstr .. outtmp .. " " .. ( pnl.checkbox:GetChecked() and "1" or "0" )
 					outtmp = ""
@@ -884,7 +966,7 @@ function groups.generateAccessString()
 					if #pnl.list.Lines > 0 then
 						local strings = {}
 						for _, v in pairs( pnl.list.Lines ) do
-							table.insert( strings, v:GetColumnText(1) )
+							table.insert( strings, v:GetColumnText( 1 ) )
 						end
 						outstr = outstr .. outtmp .. " <" .. table.concat( strings, "," ) .. ">"
 					else
@@ -901,9 +983,8 @@ function groups.generateAccessString()
 	return outstr
 end
 
-
 --------------------------------
-------Data refresh/GUI functions
+-- Data Refresh / GUI Functions
 --------------------------------
 function groups.getGroupData( group )
 	groups.refreshPlayerList()
@@ -922,37 +1003,39 @@ function groups.sortPlayerList()
 end
 
 function groups.playerRemoved( IDs )
-	for i, ID in ipairs( IDs ) do
+	for _, ID in ipairs( IDs ) do
 		groups.removePlayerLine( ID )
 	end
 end
 
 function groups.removePlayerLine( ID )
 	for lID, line in ipairs( groups.players.Lines ) do
-		if line:GetColumnText(2) == ID then
+		if line:GetColumnText( 2 ) == ID then
 			groups.players:RemoveLine( lID )
 			break
 		end
 	end
 end
 
-function groups.playerUpdate( data ) --Call when a user has been moved to a different group
-	for ID, pdata in pairs ( data ) do
-		groups.removePlayerLine( ID ) --Remove the line, if it exists
+function groups.playerUpdate( data )
+	for ID, _ in pairs( data ) do
+		groups.removePlayerLine( ID )
 	end
 	groups.playerListAddChunk( data )
 	xgui.queueFunctionCall( groups.sortPlayerList, "group_userlist" )
 end
 
---Process a chunk of users and add them to the player list.
 function groups.playerListAddChunk( chunk )
 	local group = groups.lastOpenGroup
 	if not group then return end
 
 	local lastsel
-	if groups.players:GetSelectedLine() then lastsel = groups.players:GetSelected()[1]:GetColumnText(1) end
+	if groups.players:GetSelectedLine() then lastsel = groups.players:GetSelected()[1]:GetColumnText( 1 ) end
 
 	local function processline( name, ID, lastsel )
+		if userFilter ~= "" and not string.find( string.lower( name or "" ), userFilter, 1, true ) and not string.find( string.lower( ID or "" ), userFilter, 1, true ) then
+			return
+		end
 		local l = groups.players:AddLine( name, ID )
 		if lastsel and name == lastsel then groups.players:SelectItem( l ) end
 	end
@@ -965,7 +1048,7 @@ function groups.playerListAddChunk( chunk )
 			end
 		end
 	else
-		for k, v in ipairs( player.GetAll() ) do
+		for _, v in ipairs( player.GetAll() ) do
 			if v:GetUserGroup() == "user" then
 				xgui.queueFunctionCall( processline, "group_userlist", v:Nick(), v:SteamID(), lastsel )
 			end
@@ -973,11 +1056,8 @@ function groups.playerListAddChunk( chunk )
 	end
 end
 
---Refresh the entire player list for a group
 function groups.refreshPlayerList()
-
 	groups.cplayer:SetDisabled( true )
-
 	groups.clearPlayerList()
 	groups.playerListAddChunk( xgui.data.users )
 	xgui.queueFunctionCall( groups.sortPlayerList, "group_userlist" )
@@ -985,8 +1065,8 @@ end
 
 function groups.playerNameChanged( ply, old, new )
 	if groups.lastOpenGroup then
-		for i, line in ipairs( groups.players.Lines ) do
-			if line:GetColumnText(1) == old then
+		for _, line in ipairs( groups.players.Lines ) do
+			if line:GetColumnText( 1 ) == old then
 				line:SetColumnText( 1, new )
 			end
 		end
@@ -1009,18 +1089,16 @@ end
 groups.updateGroups()
 
 function groups.updateTeams()
-	local last_selected = groups.teamlist:GetSelectedLine() and groups.teamlist:GetSelected()[1]:GetColumnText(1)
+	local last_selected = groups.teamlist:GetSelectedLine() and groups.teamlist:GetSelected()[1]:GetColumnText( 1 )
 	groups.teams:Clear()
 	groups.teams:AddChoice( "<None>" )
 	groups.teams:AddChoice( "--*" )
 	groups.teamlist:Clear()
 	local updateLine = nil
-	for k, v in pairs( xgui.data.teams ) do
+	for _, v in pairs( xgui.data.teams ) do
 		groups.teams:AddChoice( v.name )
 		local l = groups.teamlist:AddLine( v.name )
-		if v.name == last_selected then
-			updateLine = l
-		end
+		if v.name == last_selected then updateLine = l end
 	end
 	if updateLine then
 		groups.teamlist:SelectItem( updateLine )
@@ -1037,12 +1115,9 @@ function groups.updateTeams()
 end
 
 function groups.getGroupsTeam( check_group )
-	--Since ULX doesn't refresh its groups data to clients when team stuff changes, we have to go the long way round to get the info.
 	for _, team in ipairs( xgui.data.teams ) do
 		for _, group in ipairs( team.groups ) do
-			if group == check_group then
-				return team.name
-			end
+			if group == check_group then return team.name end
 		end
 	end
 	return "<None>"
@@ -1050,6 +1125,7 @@ end
 groups.updateTeams()
 
 function groups.updateAccessPanel()
+	xgui.flushQueue( "accesses" )
 	groups.accesses:Clear()
 	groups.access_cats = {}
 	groups.access_lines = {}
@@ -1057,6 +1133,8 @@ function groups.updateAccessPanel()
 
 	local newcategories = {}
 	local sortcategories = {}
+	local rowH = 22
+
 	local function processAccess( access, data )
 		local catname = data.cat or "_Uncategorized"
 		if catname == "Command" then
@@ -1066,66 +1144,68 @@ function groups.updateAccessPanel()
 				catname = "_Uncategorized Cmds"
 			end
 		end
+
+		if accessFilter ~= "" then
+			local match = string.find( string.lower( access ), accessFilter, 1, true )
+				or string.find( string.lower( catname ), accessFilter, 1, true )
+				or ( data.hStr and string.find( string.lower( data.hStr ), accessFilter, 1, true ) )
+			if not match then return end
+		end
+
 		if not groups.access_cats[catname] then
-			--Make a new category
-			local list = xlib.makelistview{ headerheight=0, multiselect=false, h=136 }
+			local list = xlib.makelistview{ headerheight = 0, multiselect = false, rowheight = rowH, h = 136 }
 			list:AddColumn( "Tag" )
 			local col = list:AddColumn( "Checkbox" )
-			col:SetMaxWidth( 15 )
-			col:SetMinWidth( 15 )
+			col:SetMaxWidth( 22 )
+			col:SetMinWidth( 22 )
 			list.OnRowRightClick = function( self, LineID, line )
 				groups.showAccessOptions( line )
 			end
 			list.OnRowSelected = function( self, LineID, Line )
 				groups.accessSelected( self, LineID )
-				local cmd = Line:GetColumnText(1)
+				local cmd = Line:GetColumnText( 1 )
 				if ULib.cmds.translatedCmds[cmd] and #ULib.cmds.translatedCmds[cmd].args > 1 then
 					if groups.selcmd == cmd then
 						self:ClearSelection()
 						groups.selcmd = nil
 						groups.pnlG5:Close()
-						xlib.animQueue_start()
 						return
 					end
 					groups.selcmd = cmd
-					if groups.pnlG5:IsVisible() then
-						groups.pnlG5:Close()
-					end
-					groups.pnlG5:Open( cmd, Line:GetColumnText(3) )
-					xlib.animQueue_start()
+					groups.pnlG5:Open( cmd, Line:GetColumnText( 3 ) )
 				else
 					groups.selcmd = nil
 					groups.pnlG5:Close()
-					xlib.animQueue_start()
 				end
 			end
-			--Hijack the DataLayout function to manually set the position of the checkboxes
 			local tempfunc = list.DataLayout
 			list.DataLayout = function( list )
 				local rety = tempfunc( list )
 				for _, Line in ipairs( list.Lines ) do
-					local x,y = Line:GetColumnText(2):GetPos()
-					Line.Columns[2]:SetPos( x-2, y+1 )
+					local x, y = Line:GetColumnText( 2 ):GetPos()
+					Line.Columns[2]:SetPos( x, y + math.floor( ( rowH - 15 ) * 0.5 ) )
 				end
 				return rety
 			end
 			groups.access_cats[catname] = list
-			local cat = xlib.makecat{ label=catname, contents=list, expanded=false, parent=xgui.null }
+			local cat = xlib.makecat{ label = catname, contents = list, expanded = ( accessFilter ~= "" ), headerheight = 24, parent = xgui.null }
+			cat:DockMargin( 0, 0, 0, 4 )
 			newcategories[catname] = cat
 			table.insert( sortcategories, catname )
 			function cat.Header:OnMousePressed( mcode )
-				if ( mcode == MOUSE_LEFT ) then
+				if mcode == MOUSE_LEFT then
 					self:GetParent():Toggle()
-					--Use this to collapse the other categories.
-					if groups.access_expandedcat then
-						if groups.access_expandedcat ~= self:GetParent() then
-							groups.access_expandedcat:Toggle()
-						else
-							groups.access_expandedcat = nil
-							return
+					if accessFilter == "" then
+						if groups.access_expandedcat then
+							if groups.access_expandedcat ~= self:GetParent() then
+								groups.access_expandedcat:Toggle()
+							else
+								groups.access_expandedcat = nil
+								return
+							end
 						end
+						groups.access_expandedcat = self:GetParent()
 					end
-					groups.access_expandedcat = self:GetParent()
 					return
 				end
 				return self:GetParent():OnMousePressed( mcode )
@@ -1143,8 +1223,6 @@ function groups.updateAccessPanel()
 	for access, data in pairs( xgui.data.accesses ) do
 		xgui.queueFunctionCall( processAccess, "accesses", access, data )
 	end
-	--Why queueFunctionCall? Mainly to prevent large lags when performing a bunch of derma AddLine()s at once. queueFunctionCall will spread the load for each line, usually one per frame.
-	--This results in the possibility of the end user seeing lines appearing as he's looking at the menus, but I believe that a few seconds of lines appearing is better than 150+ms of freeze time.
 
 	local function finalSort()
 		table.sort( sortcategories )
@@ -1152,7 +1230,7 @@ function groups.updateAccessPanel()
 			local cat = newcategories[catname]
 			groups.accesses:Add( cat )
 			cat.Contents:SortByColumn( 1 )
-			cat.Contents:SetHeight( 17*#cat.Contents:GetLines() )
+			cat.Contents:SetHeight( rowH * #cat.Contents:GetLines() + 2 )
 		end
 		groups.accesses:InvalidateLayout()
 		groups.populateAccesses()
@@ -1166,22 +1244,26 @@ function groups.accessChanged( access, newVal, group )
 	if newVal == true then
 		RunConsoleCommand( "ulx", "groupallow", group, access )
 	else
-		--Check to see if they're attempting to remove one of these accesses from themselves:
 		if access == "ulx groupallow" or access == "ulx groupdeny" or access == "ulx userallow" or access == "ulx userdeny" or access == "xgui_managegroups" then
 			local foundAccess, fromGroup = groups.checkInheritedAccess( LocalPlayer():GetUserGroup(), access )
 			if foundAccess and fromGroup == group then
-				--Do a check for lower leves to determine whether or not they'll gain access from a lower inheritance level.
 				if ULib.ucl.groups[group].inherit_from then
-					local foundAccess, fromGroup = groups.checkInheritedAccess( ULib.ucl.groups[group].inherit_from, access )
-					if foundAccess then
+					local foundLower = groups.checkInheritedAccess( ULib.ucl.groups[group].inherit_from, access )
+					if foundLower then
 						RunConsoleCommand( "ulx", "groupdeny", group, access )
 						return
 					end
 				end
 
-				Derma_Query( "WARNING! Removing access to " .. access .. " will revoke YOUR access to features you're currently using.\nYou will most likely not be able to regain access without console intervention.\nAre you sure you wish to proceed?", "XGUI WARNING",
-					"Revoke", function() RunConsoleCommand( "ulx", "groupdeny", group, access ) end,
-					"Cancel", function() end )
+				xlib.confirm(
+					"WARNING! Removing access to " .. access .. " will revoke YOUR access to features you're currently using.\nYou will most likely not be able to regain access without console intervention.\nAre you sure you wish to proceed?",
+					"Self-Revoke Access Warning",
+					"Revoke Access",
+					function() RunConsoleCommand( "ulx", "groupdeny", group, access ) end,
+					"Cancel",
+					nil,
+					{ danger = true }
+				)
 				return
 			end
 		end
@@ -1191,21 +1273,18 @@ end
 
 function groups.accessSelected( catlist, LineID )
 	for _, cat in pairs( groups.access_cats ) do
-		if cat ~= catlist then
-			cat:ClearSelection()
-		end
+		if cat ~= catlist then cat:ClearSelection() end
 	end
 end
 
 function groups.showAccessOptions( line )
-	local access = line:GetColumnText(1)
+	local access = line:GetColumnText( 1 )
 	local menu = DermaMenu()
-	menu:SetSkin(xgui.settings.skin)
+	menu:SetSkin( xgui.settings.skin )
 	if line.Columns[2]:GetChecked() then
 		if line.Columns[2].disabled then
 			menu:AddOption( "Grant access at \"" .. groups.list:GetValue() .. "\" level", function() groups.accessChanged( access, true ) end )
-
-			menu:AddOption( "Revoke access from \"" .. line:GetColumnText(4) .. "\"", function() groups.accessChanged( access, false, line:GetColumnText(4) ) end )
+			menu:AddOption( "Revoke access from \"" .. line:GetColumnText( 4 ) .. "\"", function() groups.accessChanged( access, false, line:GetColumnText( 4 ) ) end )
 		else
 			menu:AddOption( "Revoke access", function() groups.accessChanged( access, false ) end )
 		end
@@ -1219,66 +1298,26 @@ function groups.updateModelPanel()
 	if groups.modelList and groups.modelList:IsValid() then
 		groups.modelList:Clear()
 		local models = {}
-		for k,v in pairs( xgui.data.playermodels ) do models[v] = k end
+		for k, v in pairs( xgui.data.playermodels ) do models[v] = k end
 		groups.modelList:SetModelList( models, nil, false, true )
 		groups.modelList:SetHeight( 2.63 )
 	end
 end
-
---------------
---ANIMATIONS--
---------------
-groups.pnlG1.openAnim = function( self, group )
-	xlib.addToAnimQueue( groups.getGroupData, group )
-	xlib.addToAnimQueue( "pnlSlide", { panel=self, startx=0, starty=-335, endx=0, endy=0, setvisible=true } )
-end
-groups.pnlG1.closeAnim = function( self )
-	xlib.addToAnimQueue( "pnlSlide", { panel=self, startx=0, starty=0, endx=0, endy=-335, setvisible=false } )
-end
-
-groups.pnlG2.openAnim = function( self )
-	xlib.addToAnimQueue( "pnlSlide", { panel=self, startx=0, starty=-200, endx=0, endy=0, setvisible=true } )
-end
-groups.pnlG2.closeAnim = function( self )
-	xlib.addToAnimQueue( "pnlSlide", { panel=self, startx=0, starty=0, endx=0, endy=-200, setvisible=false } )
-end
-
-groups.pnlG3.openAnim = function( self )
-	xlib.addToAnimQueue( groups.clippanelb.SetVisible, groups.clippanelb, true )
-	xlib.addToAnimQueue( "pnlSlide", { panel=self, startx=-410, starty=130, endx=5, endy=130, setvisible=true } )
-end
-groups.pnlG3.closeAnim = function( self )
-	xlib.addToAnimQueue( "pnlSlide", { panel=self, startx=5, starty=130, endx=-410, endy=130, setvisible=false } )
-	xlib.addToAnimQueue( groups.clippanelb.SetVisible, groups.clippanelb, false )
-end
-
-groups.pnlG4.openAnim = function( self )
-	xlib.addToAnimQueue( groups.clippanelb.SetVisible, groups.clippanelb, true )
-	xlib.addToAnimQueue( "pnlSlide", { panel=self, startx=-210, starty=0, endx=5, endy=0, setvisible=true } )
-end
-groups.pnlG4.closeAnim = function( self )
-	xlib.addToAnimQueue( "pnlSlide", { panel=self, startx=5, starty=0, endx=-210, endy=0, setvisible=false } )
-	xlib.addToAnimQueue( groups.clippanelb.SetVisible, groups.clippanelb, false )
-end
-
-groups.pnlG5.openAnim = function( self )
-	xlib.addToAnimQueue( groups.clippanelc.SetVisible, groups.clippanelc, true )
-	xlib.addToAnimQueue( "pnlSlide", { panel=self, startx=-210, starty=0, endx=5, endy=0, setvisible=true } )
-end
-groups.pnlG5.closeAnim = function( self )
-	xlib.addToAnimQueue( "pnlSlide", { panel=self, startx=5, starty=0, endx=-210, endy=0, setvisible=false } )
-	xlib.addToAnimQueue( groups.clippanelc.SetVisible, groups.clippanelc, false )
-end
---------------
 
 function groups.UCLChanged()
 	groups.populateAccesses()
 	groups.updateGroups()
 end
 
+hook.Add( "XGUIThemeChanged", "xgui_GroupsThemeRefresh", function()
+	if IsValid( groups ) and groups.lastOpenGroup then
+		groups.populateAccesses()
+	end
+end )
+
 hook.Add( "UCLChanged", "xgui_RefreshGroups", groups.UCLChanged )
 hook.Add( "ULibPlayerNameChanged", "xgui_plyUpdateGroups", groups.playerNameChanged )
-xgui.hookEvent( "users", "clear",  groups.clearPlayerList, "groupsPlayerClear" )
+xgui.hookEvent( "users", "clear", groups.clearPlayerList, "groupsPlayerClear" )
 xgui.hookEvent( "users", "process", groups.playerListAddChunk, "groupsPlayerChunk" )
 xgui.hookEvent( "users", "done", groups.sortPlayerList, "groupsPlayerSort" )
 xgui.hookEvent( "users", "update", groups.playerUpdate, "groupsPlayerUpdate" )

@@ -135,7 +135,11 @@ function ulx.logServAct( ply, action, hide_echo )
 	end
 end
 
-function ulx.logString( str, log_to_main )
+function ulx.logString( str, log_to_main, category )
+	local date = os.date( "*t" )
+	local timeStr = string.format( "%02i:%02i:%02i", date.hour, date.min, date.sec )
+	hook.Run( "ULXLogEntry", timeStr, str, category, log_to_main )
+
 	if not ulx.log_file then return end
 
 	local dateStr = os.date( "%Y-%m-%d" )
@@ -146,8 +150,7 @@ function ulx.logString( str, log_to_main )
 	if log_to_main then
 		ServerLog( "[ULX] " .. str .. "\n" )
 	end
-	local date = os.date( "*t" )
-	ulx.logWriteln( string.format( "[%02i:%02i:%02i] ", date.hour, date.min, date.sec ) .. str )
+	ulx.logWriteln( "[" .. timeStr .. "] " .. str )
 end
 
 function ulx.logWriteln( str )
@@ -170,9 +173,9 @@ end
 local function playerSay( ply, text, private )
 	if logChat:GetBool() then
 		if private then
-			ulx.logString( string.format( "(TEAM) %s: %s", ply:Nick(), text ) )
+			ulx.logString( string.format( "(TEAM) %s: %s", ply:Nick(), text ), false, "chat" )
 		else
-			ulx.logString( string.format( "%s: %s", ply:Nick(), text ) )
+			ulx.logString( string.format( "%s: %s", ply:Nick(), text ), false, "chat" )
 		end
 	end
 end
@@ -183,7 +186,7 @@ local mapStartTime = os.time()
 local function playerConnect( name, address )
 	joinTimer[address] = os.time()
 	if logEvents:GetBool() then
-		ulx.logString( string.format( "Client \"%s\" connected.", name ) )
+		ulx.logString( string.format( "Client \"%s\" connected.", name ), false, "connections" )
 	end
 end
 hook.Add( "PlayerConnect", "ULXLogConnect", playerConnect, HOOK_MONITOR_HIGH )
@@ -195,7 +198,7 @@ local function playerInitialSpawn( ply )
 
 	local txt = string.format( "Client \"%s\" spawned in server <%s> (took %i seconds).", ply:Nick(), ply:SteamID(), seconds )
 	if logEvents:GetBool() then
-		ulx.logString( txt )
+		ulx.logString( txt, false, "connections" )
 	end
 
 	if logJoinLeaveEcho:GetBool() then
@@ -207,7 +210,7 @@ hook.Add( "PlayerInitialSpawn", "ULXLogInitialSpawn", playerInitialSpawn, HOOK_M
 local function playerDisconnect( ply )
 	local txt = string.format( "Dropped \"%s\" from server<%s>", ply:Nick(), ply:SteamID() )
 	if logEvents:GetBool() then
-		ulx.logString( txt )
+		ulx.logString( txt, false, "connections" )
 	end
 
 	if logJoinLeaveEcho:GetBool() then
@@ -222,13 +225,13 @@ local function playerDeath( victim, weapon, killer )
 		if not IsValid( killer ) then return end
 
 		if not killer:IsPlayer() then
-			ulx.logString( string.format( "%s was killed by %s", victim:Nick(), killer:GetClass() ) )
+			ulx.logString( string.format( "%s was killed by %s", victim:Nick(), killer:GetClass() ), false, "deaths" )
 		elseif weapon == nil or not weapon:IsValid() then
-			ulx.logString( string.format( "%s killed %s", killer:Nick(), victim:Nick() ) )
+			ulx.logString( string.format( "%s killed %s", killer:Nick(), victim:Nick() ), false, "deaths" )
 		elseif victim ~= killer then
-			ulx.logString( string.format( "%s killed %s using %s", killer:Nick(), victim:Nick(), weapon:GetClass() ) )
+			ulx.logString( string.format( "%s killed %s using %s", killer:Nick(), victim:Nick(), weapon:GetClass() ), false, "deaths" )
 		else
-			ulx.logString( string.format( "%s suicided!", victim:Nick() ) )
+			ulx.logString( string.format( "%s suicided!", victim:Nick() ), false, "deaths" )
 		end
 	end
 end
@@ -243,21 +246,21 @@ local function nameCheck( ply, oldnick, newnick )
 	end
 
 	if logEvents:GetBool() then
-		ulx.logString( msg )
+		ulx.logString( msg, false, "connections" )
 	end
 end
 hook.Add( "ULibPlayerNameChanged", "ULXNameChange", nameCheck )
 
 local function shutDown()
 	if logEvents:GetBool() then
-		ulx.logString( "Server is shutting down/changing levels." )
+		ulx.logString( "Server is shutting down/changing levels.", false, "other" )
 	end
 end
 hook.Add( "ShutDown", "ULXLogShutDown", shutDown, HOOK_MONITOR_HIGH )
 
 function ulx.logSpawn( txt )
 	if logSpawns:GetBool() then
-		ulx.logString( txt, true )
+		ulx.logString( txt, true, "spawns" )
 	end
 
 	if logSpawnsEcho:GetInt() >= 0 and game.IsDedicated() then

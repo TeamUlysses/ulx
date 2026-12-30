@@ -323,6 +323,66 @@ armor:defaultAccess( ULib.ACCESS_ADMIN )
 armor:help( "Sets the armor for target(s)." )
 
 ------------------------------ Cloak ------------------------------
+local function applyWeaponCloak( wep, cloaked, alpha )
+	if not IsValid( wep ) then return end
+	if cloaked then
+		wep:DrawShadow( false )
+		if alpha <= 0 then
+			wep:SetNoDraw( true )
+		else
+			wep:SetNoDraw( false )
+			wep:SetRenderMode( RENDERMODE_TRANSALPHA )
+			wep:SetColor( Color( 255, 255, 255, alpha ) )
+		end
+	else
+		wep:SetNoDraw( false )
+		wep:DrawShadow( true )
+		wep:SetRenderMode( RENDERMODE_NORMAL )
+		wep:SetColor( Color( 255, 255, 255, 255 ) )
+	end
+end
+
+local function applyPlayerCloakStealth( ply, cloaked, alpha )
+	if not IsValid( ply ) then return end
+	ply.ulx_cloaked = cloaked or nil
+	ply.ulx_cloak_alpha = cloaked and alpha or nil
+	ply:SetNWBool( "ulx_cloaked", cloaked )
+	ply:DrawShadow( not cloaked )
+	for _, wep in ipairs( ply:GetWeapons() ) do
+		applyWeaponCloak( wep, cloaked, alpha )
+	end
+end
+
+if SERVER then
+	hook.Add( "PlayerSwitchWeapon", "ULXCloakWeaponSwitch", function( ply, oldWep, newWep )
+		if IsValid( ply ) and ply.ulx_cloaked then
+			local alpha = ply.ulx_cloak_alpha or 0
+			applyWeaponCloak( oldWep, true, alpha )
+			applyWeaponCloak( newWep, true, alpha )
+		end
+	end )
+
+	hook.Add( "WeaponEquip", "ULXCloakWeaponEquip", function( wep, ply )
+		timer.Simple( 0, function()
+			if IsValid( ply ) and ply.ulx_cloaked and IsValid( wep ) then
+				applyWeaponCloak( wep, true, ply.ulx_cloak_alpha or 0 )
+			end
+		end )
+	end )
+
+	hook.Add( "PlayerSpawn", "ULXCloakResetOnSpawn", function( ply )
+		if IsValid( ply ) and ply.ulx_cloaked then
+			applyPlayerCloakStealth( ply, false, 255 )
+		end
+	end )
+end
+
+hook.Add( "PlayerFootstep", "ULXCloakSilentFootsteps", function( ply )
+	if IsValid( ply ) and ply:GetNWBool( "ulx_cloaked", false ) then
+		return true
+	end
+end )
+
 function ulx.cloak( calling_ply, target_plys, amount, should_uncloak )
 	if not target_plys[ 1 ]:IsValid() then
 		Msg( "You are always invisible.\n" )
@@ -331,8 +391,10 @@ function ulx.cloak( calling_ply, target_plys, amount, should_uncloak )
 
 	amount = 255 - amount
 
-	for i=1, #target_plys do
-		ULib.invisible( target_plys[ i ], not should_uncloak, amount )
+	for i = 1, #target_plys do
+		local v = target_plys[ i ]
+		ULib.invisible( v, not should_uncloak, amount )
+		applyPlayerCloakStealth( v, not should_uncloak, amount )
 	end
 
 	if not should_uncloak then

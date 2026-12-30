@@ -34,6 +34,78 @@ who:addParam{ type=ULib.cmds.StringArg, hint="steamid", ULib.cmds.optional }
 who:defaultAccess( ULib.ACCESS_ALL )
 who:help( "See information about currently online users." )
 
+------------------------------ Recently Disconnected (Anti-LTAP) ------------------------------
+ulx.recentDisconnects = ulx.recentDisconnects or {}
+local MAX_RECENT_DISCONNECTS = 30
+
+if SERVER then
+	local function addRecentDisconnect( ply )
+		if not IsValid( ply ) or ply:IsBot() then return end
+		local sid = ply:SteamID()
+		if not sid or sid == "" or sid == "BOT" or sid == "NULL" then return end
+
+		for i = #ulx.recentDisconnects, 1, -1 do
+			if ulx.recentDisconnects[i].steamid == sid then
+				table.remove( ulx.recentDisconnects, i )
+			end
+		end
+
+		table.insert( ulx.recentDisconnects, 1, {
+			name = ply:Nick(),
+			steamid = sid,
+			time = os.time(),
+		} )
+
+		while #ulx.recentDisconnects > MAX_RECENT_DISCONNECTS do
+			table.remove( ulx.recentDisconnects )
+		end
+
+		if xgui and xgui.sendDataTable then
+			xgui.sendDataTable( {}, "recentdisconnects" )
+		end
+	end
+	hook.Add( "PlayerDisconnected", "ULXTrackRecentDisconnects", addRecentDisconnect, HOOK_MONITOR_HIGH )
+
+	local function clearRejoinedDisconnect( ply )
+		if not IsValid( ply ) or ply:IsBot() then return end
+		local sid = ply:SteamID()
+		local changed = false
+		for i = #ulx.recentDisconnects, 1, -1 do
+			if ulx.recentDisconnects[i].steamid == sid then
+				table.remove( ulx.recentDisconnects, i )
+				changed = true
+			end
+		end
+		if changed and xgui and xgui.sendDataTable then
+			xgui.sendDataTable( {}, "recentdisconnects" )
+		end
+	end
+	hook.Add( "PlayerInitialSpawn", "ULXClearRejoinedDisconnect", clearRejoinedDisconnect, HOOK_MONITOR_HIGH )
+end
+
+function ulx.recent( calling_ply )
+	if #ulx.recentDisconnects == 0 then
+		ULib.tsay( calling_ply, "No players have disconnected recently.", true )
+		return
+	end
+
+	ULib.console( calling_ply, "Recently Disconnected Players (newest first):" )
+	ULib.console( calling_ply, string.format( "%-28s %-22s %s", "Name", "SteamID", "Left" ) )
+	local now = os.time()
+	for _, entry in ipairs( ulx.recentDisconnects ) do
+		local ago = math.max( 0, now - ( entry.time or now ) )
+		local agoStr = ULib.secondsToStringTime( ago ) .. " ago"
+		local name = utf8.force( entry.name or "<Unknown>" )
+		ULib.console( calling_ply, string.format( "%-28s %-22s %s", name:sub( 1, 28 ), entry.steamid, agoStr ) )
+	end
+	if IsValid( calling_ply ) then
+		ULib.tsay( calling_ply, "Printed " .. #ulx.recentDisconnects .. " recently disconnected player(s) to your console.", true )
+	end
+end
+local recent = ulx.command( CATEGORY_NAME, "ulx recent", ulx.recent, "!recent" )
+recent:defaultAccess( ULib.ACCESS_ADMIN )
+recent:help( "Lists recently disconnected players and their SteamIDs." )
+
 ------------------------------ Version ------------------------------
 function ulx.versionCmd( calling_ply )
 	ULib.tsay( calling_ply, "ULib " .. ULib.pluginVersionStr("ULib"), true )
@@ -199,6 +271,48 @@ noclip:addParam{ type=ULib.cmds.PlayersArg, ULib.cmds.optional }
 noclip:defaultAccess( ULib.ACCESS_ADMIN )
 noclip:help( "Toggles noclip on target(s)." )
 
+if SERVER then
+	util.AddNetworkString( "ulx_spectate_state" )
+end
+
+local function sendSpectateState( ply, active, target, mode )
+	if not IsValid( ply ) then return end
+	net.Start( "ulx_spectate_state" )
+		net.WriteBool( active )
+		if active then
+			net.WriteEntity( target )
+			net.WriteUInt( mode or OBS_MODE_IN_EYE, 4 )
+		end
+	net.Send( ply )
+end
+
+local function getSpectatablePlayers( calling_ply, exclude_ply )
+	local access, tag = ULib.ucl.query( calling_ply, "ulx spectate" )
+	local targets = nil
+	local cmdObj = ULib.cmds.translatedCmds["ulx spectate"]
+	if cmdObj and cmdObj.args[2] then
+		local restrictions = {}
+		local argTag = tag and ULib.splitArgs( tag, "<", ">" )[1]
+		ULib.cmds.PlayerArg.processRestrictions( restrictions, calling_ply, cmdObj.args[2], argTag )
+		targets = restrictions.restrictedTargets
+	end
+
+	if targets == false then
+		return {}
+	elseif targets == nil then
+		targets = player.GetAll()
+	end
+
+	local valid = {}
+	for _, p in ipairs( targets ) do
+		if IsValid( p ) and p ~= calling_ply and p ~= exclude_ply then
+			table.insert( valid, p )
+		end
+	end
+	table.sort( valid, function( a, b ) return string.lower( a:Nick() ) < string.lower( b:Nick() ) end )
+	return valid
+end
+
 function ulx.spectate( calling_ply, target_ply )
 	if not calling_ply:IsValid() then
 		Msg( "You can't spectate from dedicated server console.\n" )
@@ -208,7 +322,6 @@ function ulx.spectate( calling_ply, target_ply )
 	-- Check if player is already spectating. If so, stop spectating so we can start again
 	local hookTable = hook.GetTable()["KeyPress"]
 	if hookTable and hookTable["ulx_unspectate_" .. calling_ply:EntIndex()] then
-		-- Simulate keypress to properly exit spectate.
 		hook.Call( "KeyPress", _, calling_ply, IN_FORWARD )
 	end
 
@@ -221,54 +334,168 @@ function ulx.spectate( calling_ply, target_ply )
 
 	local pos = calling_ply:GetPos()
 	local ang = calling_ply:GetAngles()
-
 	local wasAlive = calling_ply:Alive()
+	local curTarget = target_ply
+	local curMode = OBS_MODE_IN_EYE
+	local entIdx = calling_ply:EntIndex()
 
-	local function stopSpectate( player )
-		if player ~= calling_ply then -- For the spawning, make sure it's them doing the spawning
+	local function stopSpectate( ply )
+		if ply ~= calling_ply then return end
+
+		hook.Remove( "PlayerSpawn", "ulx_unspectatedspawn_" .. entIdx )
+		hook.Remove( "KeyPress", "ulx_unspectate_" .. entIdx )
+		hook.Remove( "PlayerDisconnected", "ulx_unspectatedisconnect_" .. entIdx )
+
+		if IsValid( ply ) then
+			if ply.ULXHasGod then ply:GodEnable() end
+			ply:UnSpectate()
+			sendSpectateState( ply, false )
+			if IsValid( curTarget ) then
+				ulx.fancyLogAdmin( calling_ply, true, "#A stopped spectating #T", curTarget )
+			else
+				ulx.fancyLogAdmin( calling_ply, true, "#A stopped spectating" )
+			end
+			ulx.clearExclusive( calling_ply )
+		end
+	end
+	hook.Add( "PlayerSpawn", "ulx_unspectatedspawn_" .. entIdx, stopSpectate, HOOK_MONITOR_HIGH )
+
+	local function exitSpectate( ply )
+		hook.Remove( "PlayerSpawn", "ulx_unspectatedspawn_" .. entIdx )
+		if IsValid( ply ) then
+			if wasAlive then
+				ULib.spawn( ply, true )
+			end
+			stopSpectate( ply )
+			ply:SetPos( pos )
+			ply:SetAngles( ang )
+		end
+	end
+
+	local function cycleTarget( step, exclude )
+		local list = getSpectatablePlayers( calling_ply, exclude )
+		if #list == 0 then return false end
+
+		local curIdx = 0
+		for i, p in ipairs( list ) do
+			if p == curTarget then
+				curIdx = i
+				break
+			end
+		end
+
+		local nextIdx
+		if curIdx == 0 then
+			nextIdx = 1
+		else
+			nextIdx = ( ( curIdx - 1 + step ) % #list ) + 1
+		end
+
+		curTarget = list[nextIdx]
+		calling_ply:Spectate( curMode )
+		calling_ply:SpectateEntity( curTarget )
+		sendSpectateState( calling_ply, true, curTarget, curMode )
+		ulx.fancyLogAdmin( calling_ply, true, "#A began spectating #T", curTarget )
+		return true
+	end
+
+	local function spectateKeyPress( ply, key )
+		if calling_ply ~= ply then return end
+
+		if key == IN_ATTACK then
+			cycleTarget( 1 )
+			return
+		elseif key == IN_ATTACK2 then
+			cycleTarget( -1 )
+			return
+		elseif key == IN_RELOAD or key == IN_JUMP then
+			curMode = ( curMode == OBS_MODE_IN_EYE ) and OBS_MODE_CHASE or OBS_MODE_IN_EYE
+			calling_ply:Spectate( curMode )
+			if IsValid( curTarget ) then calling_ply:SpectateEntity( curTarget ) end
+			sendSpectateState( calling_ply, true, curTarget, curMode )
 			return
 		end
 
-		hook.Remove( "PlayerSpawn", "ulx_unspectatedspawn_" .. calling_ply:EntIndex() )
-		hook.Remove( "KeyPress", "ulx_unspectate_" .. calling_ply:EntIndex() )
-		hook.Remove( "PlayerDisconnected", "ulx_unspectatedisconnect_" .. calling_ply:EntIndex() )
-
-		if player.ULXHasGod then player:GodEnable() end -- Restore if player had ulx god.
-		player:UnSpectate() -- Need this for DarkRP for some reason, works fine without it in sbox
-		ulx.fancyLogAdmin( calling_ply, true, "#A stopped spectating #T", target_ply )
-		ulx.clearExclusive( calling_ply )
+		if key ~= IN_FORWARD and key ~= IN_BACK and key ~= IN_MOVELEFT and key ~= IN_MOVERIGHT then return end
+		exitSpectate( ply )
 	end
-	hook.Add( "PlayerSpawn", "ulx_unspectatedspawn_" .. calling_ply:EntIndex(), stopSpectate, HOOK_MONITOR_HIGH )
+	hook.Add( "KeyPress", "ulx_unspectate_" .. entIdx, spectateKeyPress, HOOK_MONITOR_LOW )
 
-	local function unspectate( player, key )
-		if calling_ply ~= player then return end -- Not the person we want
-		if key ~= IN_FORWARD and key ~= IN_BACK and key ~= IN_MOVELEFT and key ~= IN_MOVERIGHT then return end -- Not a key we're interested in
-
-		hook.Remove( "PlayerSpawn", "ulx_unspectatedspawn_" .. calling_ply:EntIndex() ) -- Otherwise spawn would cause infinite loop
-		if wasAlive then -- We don't want to spawn them if they were already dead.
-		    ULib.spawn( player, true ) -- Get out of spectate.
-		end
-		stopSpectate( player )
-		player:SetPos( pos )
-		player:SetAngles( ang )
-	end
-	hook.Add( "KeyPress", "ulx_unspectate_" .. calling_ply:EntIndex(), unspectate, HOOK_MONITOR_LOW )
-
-	local function disconnect( player ) -- We want to watch for spectator or target disconnect
-		if player == target_ply or player == calling_ply then -- Target or spectator disconnecting
-			unspectate( calling_ply, IN_FORWARD )
+	local function disconnect( ply )
+		if ply == calling_ply then
+			hook.Remove( "PlayerSpawn", "ulx_unspectatedspawn_" .. entIdx )
+			hook.Remove( "KeyPress", "ulx_unspectate_" .. entIdx )
+			hook.Remove( "PlayerDisconnected", "ulx_unspectatedisconnect_" .. entIdx )
+			ulx.clearExclusive( calling_ply )
+		elseif ply == curTarget then
+			if not cycleTarget( 1, ply ) then
+				ULib.tsay( calling_ply, "Spectate target disconnected; exiting spectate.", true )
+				exitSpectate( calling_ply )
+			else
+				ULib.tsay( calling_ply, "Previous target disconnected; switched to " .. curTarget:Nick() .. ".", true )
+			end
 		end
 	end
-	hook.Add( "PlayerDisconnected", "ulx_unspectatedisconnect_" .. calling_ply:EntIndex(), disconnect, HOOK_MONITOR_HIGH )
+	hook.Add( "PlayerDisconnected", "ulx_unspectatedisconnect_" .. entIdx, disconnect, HOOK_MONITOR_HIGH )
 
-	calling_ply:Spectate( OBS_MODE_IN_EYE )
-	calling_ply:SpectateEntity( target_ply )
-	calling_ply:StripWeapons() -- Otherwise they can use weapons while spectating
+	calling_ply:Spectate( curMode )
+	calling_ply:SpectateEntity( curTarget )
+	calling_ply:StripWeapons()
+	sendSpectateState( calling_ply, true, curTarget, curMode )
 
-	ULib.tsay( calling_ply, "To get out of spectate, move forward.", true )
+	ULib.tsay( calling_ply, "Spectating " .. curTarget:Nick() .. " — LMB/RMB: cycle targets, R/Space: toggle view, WASD: exit.", true )
 	ulx.setExclusive( calling_ply, "spectating" )
 
-	ulx.fancyLogAdmin( calling_ply, true, "#A began spectating #T", target_ply )
+	ulx.fancyLogAdmin( calling_ply, true, "#A began spectating #T", curTarget )
+end
+
+if CLIENT then
+	local spectateHUD = { active = false, target = nil, mode = OBS_MODE_IN_EYE }
+
+	net.Receive( "ulx_spectate_state", function()
+		spectateHUD.active = net.ReadBool()
+		if spectateHUD.active then
+			spectateHUD.target = net.ReadEntity()
+			spectateHUD.mode = net.ReadUInt( 4 )
+		else
+			spectateHUD.target = nil
+		end
+	end )
+
+	hook.Add( "HUDPaint", "ULXSpectateHUD", function()
+		if not spectateHUD.active or not IsValid( spectateHUD.target ) then return end
+
+		local th = ( xgui and xgui.theme and xgui.theme.get ) and xgui.theme.get() or {
+			bgWindow = Color( 19, 23, 32, 235 ),
+			border = Color( 49, 60, 82 ),
+			text = Color( 241, 245, 249 ),
+			textMuted = Color( 148, 163, 184 ),
+			accent = Color( 56, 189, 248 ),
+		}
+		local titleFont = ( xgui and xgui.theme ) and "XGUI_BodyBold" or "DermaDefaultBold"
+		local subFont = ( xgui and xgui.theme ) and "XGUI_Small" or "DermaDefault"
+
+		local target = spectateHUD.target
+		local modeName = ( spectateHUD.mode == OBS_MODE_IN_EYE ) and "First-Person" or "Third-Person"
+		local topLine = string.format( "Spectating: %s [%s]  |  %s", target:Nick(), target:GetUserGroup(), modeName )
+		local bottomLine = "LMB / RMB: Cycle Target   |   R / Space: Toggle View   |   WASD: Exit"
+
+		surface.SetFont( titleFont )
+		local tw1 = surface.GetTextSize( topLine )
+		surface.SetFont( subFont )
+		local tw2 = surface.GetTextSize( bottomLine )
+		local boxW = math.max( tw1, tw2 ) + 36
+		local boxH = 52
+		local bx = math.floor( ( ScrW() - boxW ) * 0.5 )
+		local by = ScrH() - boxH - 28
+
+		draw.RoundedBox( 10, bx, by, boxW, boxH, th.border )
+		draw.RoundedBox( 9, bx + 1, by + 1, boxW - 2, boxH - 2, th.bgWindow )
+		draw.RoundedBox( 2, bx + 10, by + 10, 3, boxH - 20, th.accent )
+
+		draw.SimpleText( topLine, titleFont, bx + 22, by + 18, th.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
+		draw.SimpleText( bottomLine, subFont, bx + 22, by + 36, th.textMuted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
+	end )
 end
 local spectate = ulx.command( CATEGORY_NAME, "ulx spectate", ulx.spectate, "!spectate", true )
 spectate:addParam{ type=ULib.cmds.PlayerArg, target="!^" }

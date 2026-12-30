@@ -6,6 +6,53 @@ function bans.init()
 	ULib.ucl.registerAccess( "xgui_managebans", "superadmin", "Allows addition, removal, and viewing of bans in XGUI.", "XGUI" )
 
 	xgui.addDataType( "bans", function() return { count=table.Count( ULib.bans ) } end, "xgui_managebans", 30, 20 )
+	xgui.addDataType( "recentdisconnects", function()
+		local out = {}
+		local now = os.time()
+		for i, entry in ipairs( ulx.recentDisconnects or {} ) do
+			out[i] = {
+				name = entry.name,
+				steamid = entry.steamid,
+				age = math.max( 0, now - ( entry.time or now ) ),
+			}
+		end
+		return out
+	end, "ulx banid", 0, 10 )
+
+	local function buildPunishmentList( sourceTbl )
+		local online = {}
+		for _, p in ipairs( player.GetAll() ) do
+			if IsValid( p ) and not p:IsBot() then
+				online[p:SteamID()] = p:Nick()
+			end
+		end
+		local out = {}
+		local now = os.time()
+		for sid, data in pairs( sourceTbl or {} ) do
+			local exp = tonumber( data.expires ) or 0
+			if exp == 0 or exp > now then
+				table.insert( out, {
+					steamid = sid,
+					name = online[sid] or data.name or sid,
+					admin = data.admin or "Console",
+					time = tonumber( data.time ) or now,
+					remaining = exp > 0 and math.max( 0, exp - now ) or 0,
+					permanent = ( exp == 0 ),
+					online = ( online[sid] ~= nil ),
+				} )
+			end
+		end
+		table.sort( out, function( a, b ) return ( a.time or 0 ) > ( b.time or 0 ) end )
+		return out
+	end
+
+	xgui.addDataType( "activemutes", function()
+		return buildPunishmentList( ulx.persistentMutes )
+	end, "ulx mute", 0, 10 )
+
+	xgui.addDataType( "activegags", function()
+		return buildPunishmentList( ulx.persistentGags )
+	end, "ulx gag", 0, 10 )
 
 	--Chat commands
 	local function xgui_banWindowChat( ply, func, args, doFreeze )

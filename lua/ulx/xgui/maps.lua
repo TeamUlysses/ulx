@@ -1,117 +1,187 @@
---Maps module for ULX GUI -- by Stickly Man!
+--Maps module for ULX GUI -- Modern Responsive Layout
 --Lists maps on server, allows for map voting, changing levels, etc. All players may access this menu.
 
 ulx.votemaps = ulx.votemaps or {}
 xgui.prepareDataType( "votemaps", ulx.votemaps )
-local maps = xlib.makepanel{ parent=xgui.null }
 
-maps.maplabel = xlib.makelabel{ x=10, y=13, label="Server Votemaps: (Votemaps are highlighted)", parent=maps }
-xlib.makelabel{ x=10, y=343, label="Gamemode:", parent=maps }
-maps.curmap = xlib.makelabel{ x=187, y=223, w=192, label="No Map Selected", parent=maps }
+local maps = xlib.makepanel{ parent = xgui.null, transparent = true }
+maps.xguiResponsive = true
 
-maps.list = xlib.makelistview{ x=5, y=30, w=175, h=310, multiselect=true, parent=maps, headerheight=0 } --Remember to enable/disable multiselect based on admin status?
-maps.list:AddColumn( "Map Name" )
-maps.list.OnRowSelected = function( self, LineID, Line )
-	if ( ULib.fileExists( "maps/thumb/" .. maps.list:GetSelected()[1]:GetColumnText(1) .. ".png" ) ) then
-		maps.disp:SetMaterial( Material( "maps/thumb/" .. maps.list:GetSelected()[1]:GetColumnText(1) .. ".png" ) )
-	else
-		maps.disp:SetMaterial( Material( "maps/thumb/noicon.png" ) )
+---------------------------------
+-- Left Card: Searchable Map List
+---------------------------------
+local leftCard = xlib.makepanel{ dock = LEFT, w = 290, dockmargin = { 0, 0, 12, 0 }, dockpadding = { 10, 10, 10, 10 }, card = true, parent = maps }
+
+maps.maplabel = xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 6 }, label = "Server Votemaps", font = "XGUI_Header", parent = leftCard }
+
+local mapFilter = ""
+maps.searchbox = xlib.makesearchbox{
+	dock = TOP,
+	h = 30,
+	dockmargin = { 0, 0, 0, 8 },
+	placeholder = "Filter maps (Ctrl+F)...",
+	parent = leftCard,
+	onSearch = function( val )
+		mapFilter = string.lower( string.Trim( val or "" ) )
+		maps.updateVoteMaps()
 	end
-	maps.curmap:SetText( Line:GetColumnText(1) )
-	maps.updateButtonStates()
+}
+maps.xguiSearchBox = maps.searchbox
+
+maps.list = xlib.makelistview{ dock = FILL, multiselect = true, headerheight = 0, rowheight = 24, parent = leftCard }
+maps.list:AddColumn( "Map Name" )
+
+---------------------------------
+-- Right Card: Preview & Actions
+---------------------------------
+local rightCard = xlib.makepanel{ dock = FILL, dockpadding = { 16, 14, 16, 14 }, card = true, parent = maps }
+
+-- Preview Header
+local previewRow = xlib.makepanel{ dock = TOP, h = 220, dockmargin = { 0, 0, 0, 14 }, transparent = true, parent = rightCard }
+
+local thumbFrame = xlib.makepanel{ dock = LEFT, w = 220, dockmargin = { 0, 0, 16, 0 }, dockpadding = { 6, 6, 6, 6 }, parent = previewRow }
+maps.disp = vgui.Create( "DImage", thumbFrame )
+maps.disp:Dock( FILL )
+maps.disp:SetMaterial( Material( "maps/thumb/noicon.png" ) )
+
+-- Responsive column & thumbnail scaling for small displays
+maps.PerformLayout = function( self, w, h )
+	if w <= 0 then return end
+	local lw = math.Clamp( math.floor( w * 0.36 ), 170, 320 )
+	if leftCard:GetWide() ~= lw then leftCard:SetWide( lw ) end
 end
 
-maps.disp = vgui.Create( "DImage", maps )
-maps.disp:SetPos( 185, 30 )
-maps.disp:SetMaterial( Material( "maps/thumb/noicon.png" ) )
-maps.disp:SetSize( 192, 192 )
+previewRow.PerformLayout = function( self, w, h )
+	if w <= 0 then return end
+	local thumbSize = math.Clamp( math.floor( w * 0.38 ), 120, 220 )
+	if thumbFrame:GetWide() ~= thumbSize then thumbFrame:SetWide( thumbSize ) end
+	if self:GetTall() ~= math.max( 176, thumbSize ) then self:SetTall( math.max( 176, thumbSize ) ) end
+end
 
-maps.gamemode = xlib.makecombobox{ x=70, y=340, w=110, h=20, text="<default>", parent=maps }
+local infoCol = xlib.makepanel{ dock = FILL, transparent = true, parent = previewRow }
+maps.curmap = xlib.makelabel{ dock = TOP, dockmargin = { 0, 4, 0, 6 }, label = "No Map Selected", font = "XGUI_Title", parent = infoCol }
+maps.statusBadge = xlib.makelabel{ dock = TOP, dockmargin = { 0, 0, 0, 14 }, label = "Select a map from the list to vote or change level.", font = "XGUI_Small", muted = true, parent = infoCol }
 
-maps.vote = xlib.makebutton{ x=185, y=245, w=192, h=20, label="Vote to play this map!", parent=maps }
+xlib.makelabel{ dock = TOP, dockmargin = { 0, 4, 0, 4 }, label = "Gamemode Override:", font = "XGUI_SmallBold", muted = true, parent = infoCol }
+maps.gamemode = xlib.makecombobox{ dock = TOP, h = 28, dockmargin = { 0, 0, 0, 12 }, text = "<default>", parent = infoCol }
+
+maps.nextLevelLabel = xlib.makelabel{ dock = TOP, dockmargin = { 0, 2, 0, 4 }, label = "Nextlevel (cvar):", font = "XGUI_SmallBold", muted = true, parent = infoCol }
+maps.nextlevel = xlib.makecombobox{ dock = TOP, h = 28, repconvar = "rep_nextlevel", convarblanklabel = "<not specified>", parent = infoCol }
+
+-- Action Buttons
+local actionsPanel = xlib.makepanel{ dock = TOP, h = 152, transparent = true, parent = rightCard }
+
+maps.vote = xlib.makebutton{ dock = TOP, h = 34, dockmargin = { 0, 0, 0, 8 }, variant = "primary", font = "XGUI_BodyBold", label = "Vote to play this map", parent = actionsPanel }
 maps.vote.DoClick = function()
 	if maps.curmap:GetValue() ~= "No Map Selected" then
 		RunConsoleCommand( "ulx", "votemap", maps.curmap:GetValue() )
 	end
 end
 
-maps.svote = xlib.makebutton{ x=185, y=270, w=192, h=20, label="Server-wide vote of selected map(s)", parent=maps }
+maps.svote = xlib.makebutton{ dock = TOP, h = 32, dockmargin = { 0, 0, 0, 8 }, label = "Start server-wide vote for selected map(s)", parent = actionsPanel }
 maps.svote.DoClick = function()
 	if maps.curmap:GetValue() ~= "No Map Selected" then
 		local votemaps = {}
 		for k, v in ipairs( maps.list:GetSelected() ) do
-			table.insert( votemaps, maps.list:GetSelected()[k]:GetColumnText(1))
+			table.insert( votemaps, v:GetColumnText( 1 ) )
 		end
 		RunConsoleCommand( "ulx", "votemap2", unpack( votemaps ) )
 	end
 end
 
-maps.changemap = xlib.makebutton{ x=185, y=295, w=192, h=20, disabled=true, label="Force changelevel to this map", parent=maps }
+maps.changemap = xlib.makebutton{ dock = TOP, h = 32, dockmargin = { 0, 0, 0, 8 }, variant = "danger", disabled = true, label = "Force changelevel to this map", parent = actionsPanel }
 maps.changemap.DoClick = function()
 	if maps.curmap:GetValue() ~= "No Map Selected" then
-		Derma_Query( "Are you sure you would like to change the level to \"" .. maps.curmap:GetValue() .. "\"?", "XGUI WARNING",
-		"Change Level", function()
-			RunConsoleCommand( "ulx", "map", maps.curmap:GetValue(), ( maps.gamemode:GetValue() ~= "<default>" ) and maps.gamemode:GetValue() or nil ) end,
-		"Cancel", function() end )
+		xlib.confirm(
+			"Are you sure you would like to change the level to \"" .. maps.curmap:GetValue() .. "\"?",
+			"Confirm Map Change",
+			"Change Level",
+			function()
+				RunConsoleCommand( "ulx", "map", maps.curmap:GetValue(), ( maps.gamemode:GetValue() ~= "<default>" ) and maps.gamemode:GetValue() or nil )
+			end,
+			"Cancel",
+			nil,
+			{ danger = true }
+		)
 	end
 end
 
-maps.vetomap = xlib.makebutton{ x=185, y=320, w=192, label="Veto a map vote", parent=maps }
+maps.vetomap = xlib.makebutton{ dock = TOP, h = 30, label = "Veto active map vote", parent = actionsPanel }
 maps.vetomap.DoClick = function()
 	RunConsoleCommand( "ulx", "veto" )
 end
 
-maps.nextLevelLabel = xlib.makelabel{ x=382, y=13, label="Nextlevel (cvar)", parent=maps }
-maps.nextlevel = xlib.makecombobox{ x=382, y=30, w=180, h=20, repconvar="rep_nextlevel", convarblanklabel="<not specified>", parent=maps }
+maps.list.OnRowSelected = function( self, LineID, Line )
+	local mapName = maps.list:GetSelected()[1]:GetColumnText( 1 )
+	if ULib.fileExists( "maps/thumb/" .. mapName .. ".png" ) then
+		maps.disp:SetMaterial( Material( "maps/thumb/" .. mapName .. ".png" ) )
+	else
+		maps.disp:SetMaterial( Material( "maps/thumb/noicon.png" ) )
+	end
+	maps.curmap:SetText( Line:GetColumnText( 1 ) )
+	maps.curmap:SizeToContents()
+	if Line.isNotVotemap then
+		maps.statusBadge:SetText( "Admin Map (not in public votemap list)" )
+	else
+		maps.statusBadge:SetText( "Public Votemap Eligible" )
+	end
+	maps.updateButtonStates()
+end
 
 function maps.addMaptoList( mapname, lastselected )
+	if mapFilter ~= "" and not string.find( string.lower( mapname ), mapFilter, 1, true ) then
+		return
+	end
 	local line = maps.list:AddLine( mapname )
 	if table.HasValue( lastselected, mapname ) then
 		maps.list:SelectItem( line )
 	end
 	line.isNotVotemap = nil
 	if not table.HasValue( ulx.votemaps, mapname ) then
-		line:SetAlpha( 128 )
+		line:SetAlpha( 140 )
 		line.isNotVotemap = true
 	end
 end
 
 function maps.updateVoteMaps()
 	local lastselected = {}
-	for k, Line in pairs( maps.list.Lines ) do
-		if ( Line:IsLineSelected() ) then table.insert( lastselected, Line:GetColumnText(1) ) end
+	for _, Line in pairs( maps.list.Lines ) do
+		if Line:IsLineSelected() then table.insert( lastselected, Line:GetColumnText( 1 ) ) end
 	end
 
 	maps.list:Clear()
 	maps.nextlevel:Clear()
 
-	if LocalPlayer():query( "ulx map" ) then --Show all maps for admins who have access to change the level
-		maps.maplabel:SetText( "Server Maps (Votemaps are highlighted)" )
+	if LocalPlayer():query( "ulx map" ) then
+		maps.maplabel:SetText( "Server Maps (Votemaps highlighted)" )
 		maps.nextlevel:AddChoice( "<not specified>" )
 		maps.nextlevel.ConVarUpdated( "nextlevel", "rep_nextlevel", nil, nil, GetConVar( "rep_nextlevel" ):GetString() )
-		maps.nextLevelLabel:SetAlpha(255);
+		maps.nextLevelLabel:SetVisible( true )
+		maps.nextlevel:SetVisible( true )
 		maps.nextlevel:SetDisabled( false )
-		for _,v in ipairs( ulx.maps ) do
+		for _, v in ipairs( ulx.maps ) do
 			maps.addMaptoList( v, lastselected )
 			maps.nextlevel:AddChoice( v )
 		end
 	else
 		maps.maplabel:SetText( "Server Votemaps" )
-		maps.nextLevelLabel:SetAlpha(0);
+		maps.nextLevelLabel:SetVisible( false )
+		maps.nextlevel:SetVisible( false )
 		maps.nextlevel:SetDisabled( true )
-		maps.nextlevel:SetAlpha(0);
-		for _,v in ipairs( ulx.votemaps ) do --Show the list of votemaps for users without access to "ulx map"
+		for _, v in ipairs( ulx.votemaps ) do
 			maps.addMaptoList( v, lastselected )
 		end
 	end
-	if not maps.accessVotemap2 then  --Only select the first map if they don't have access to votemap2
+	if not maps.accessVotemap2 then
 		local l = maps.list:GetSelected()[1]
 		maps.list:ClearSelection()
-		maps.list:SelectItem( l )
+		if l then maps.list:SelectItem( l ) end
 	end
 	maps.updateButtonStates()
 
-	ULib.cmds.translatedCmds["ulx votemap"].args[2].completes = xgui.data.votemaps --Set concommand completes for the ulx votemap command. (Used by XGUI in the cmds tab)
+	if ULib.cmds.translatedCmds["ulx votemap"] then
+		ULib.cmds.translatedCmds["ulx votemap"].args[2].completes = xgui.data.votemaps
+	end
 end
 
 function maps.updateGamemodes()
@@ -120,10 +190,9 @@ function maps.updateGamemodes()
 	maps.gamemode:SetText( lastselected )
 	maps.gamemode:AddChoice( "<default>" )
 
-	-- Get allowed gamemodes
 	local access, tag = LocalPlayer():query( "ulx map" )
 	local restrictions = {}
-	ULib.cmds.StringArg.processRestrictions( restrictions, ULib.cmds.translatedCmds['ulx map'].args[3], ulx.getTagArgNum( tag, 2 ) )
+	ULib.cmds.StringArg.processRestrictions( restrictions, ULib.cmds.translatedCmds["ulx map"].args[3], ulx.getTagArgNum( tag, 2 ) )
 
 	for _, v in ipairs( restrictions.restrictedCompletes ) do
 		maps.gamemode:AddChoice( v )
@@ -132,7 +201,7 @@ end
 
 function maps.updatePermissions()
 	maps.vetomap:SetDisabled( true )
-	RunConsoleCommand( "xgui", "getVetoState" ) --Get the proper enabled/disabled state of the veto button.
+	RunConsoleCommand( "xgui", "getVetoState" )
 	maps.accessVotemap = ( GetConVarNumber( "ulx_votemapEnabled" ) == 1 )
 	maps.accessVotemap2 = LocalPlayer():query( "ulx votemap2" )
 	maps.accessMap = LocalPlayer():query( "ulx map" )
@@ -152,17 +221,17 @@ function maps.updateButtonStates()
 		maps.vote:SetDisabled( maps.list:GetSelected()[1].isNotVotemap or not maps.accessVotemap )
 		maps.svote:SetDisabled( not maps.accessVotemap2 )
 		maps.changemap:SetDisabled( not maps.accessMap )
-	else --No lines are selected
+	else
 		maps.vote:SetDisabled( true )
 		maps.svote:SetDisabled( true )
 		maps.changemap:SetDisabled( true )
 		maps.curmap:SetText( "No Map Selected" )
+		maps.statusBadge:SetText( "Select a map from the list to vote or change level." )
 		maps.disp:SetMaterial( Material( "maps/thumb/noicon.png" ) )
 	end
 end
-maps.updateVoteMaps() -- For autorefresh
+maps.updateVoteMaps()
 
---Enable/Disable the votemap button when ulx_votemapEnabled changes
 function maps.ConVarUpdated( sv_cvar, cl_cvar, ply, old_val, new_val )
 	if cl_cvar == "ulx_votemapenabled" then
 		maps.accessVotemap = ( tonumber( new_val ) == 1 )
