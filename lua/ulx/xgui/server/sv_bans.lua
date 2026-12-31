@@ -55,10 +55,47 @@ function bans.init()
 	end, "ulx gag", 0, 10 )
 
 	--Chat commands
+	local function findConnectedBySteamID( raw )
+		raw = string.Trim( tostring( raw or "" ) )
+		if raw == "" then return nil, false end
+
+		local sid32 = nil
+		local upper = raw:upper()
+		if ULib.isValidSteamID( upper ) then
+			sid32 = upper
+		elseif raw:match( "^7656119%d%d%d%d%d%d%d%d%d%d$" ) and util.SteamIDFrom64 then
+			local converted = util.SteamIDFrom64( raw )
+			if converted and converted ~= "STEAM_0:0:0" then
+				sid32 = converted:upper()
+			end
+		end
+
+		if not sid32 then
+			return nil, false
+		end
+
+		for _, p in ipairs( player.GetAll() ) do
+			if IsValid( p ) and ( p:SteamID() == sid32 or p:SteamID64() == raw ) then
+				return p, true
+			end
+		end
+		return nil, true
+	end
+
 	local function xgui_banWindowChat( ply, func, args, doFreeze )
 		if doFreeze ~= true then doFreeze = false end
 		if args[1] and args[1] ~= "" then
-			local target = ULib.getUser( args[1] )
+			local target, wasSteamID = findConnectedBySteamID( args[1] )
+			if wasSteamID then
+				if target then
+					ULib.clientRPC( ply, "xgui.ShowBanWindow", target, target:SteamID(), doFreeze )
+				else
+					ULib.clientRPC( ply, "xgui.ShowBanWindow" )
+				end
+				return
+			end
+
+			target = ULib.getUser( args[1] )
 			if target then
 				ULib.clientRPC( ply, "xgui.ShowBanWindow", target, target:SteamID(), doFreeze )
 			end
@@ -89,6 +126,19 @@ function bans.init()
 		-- Check steamid
 		if not ULib.isValidSteamID(steamID) then
 			ULib.tsayError( ply, "Invalid steamid", true )
+			return
+		end
+
+		-- Enforce can_target group immunity for both online and offline targets
+		local targetPly
+		for _, p in ipairs( player.GetAll() ) do
+			if IsValid( p ) and p:SteamID() == steamID then
+				targetPly = p
+				break
+			end
+		end
+		if ulx.canTargetSteamID and not ulx.canTargetSteamID( ply, steamID, targetPly ) then
+			ULib.tsayError( ply, "You cannot target that player!", true )
 			return
 		end
 
@@ -332,8 +382,8 @@ function bans.init()
 		end
 	end
 
-	ulx.addToHelpManually( "Menus", "xgui fban", "<player> - Opens the add ban window, freezes the specified player, and fills out the Name/SteamID automatically. (say: !fban)" )
-	ulx.addToHelpManually( "Menus", "xgui xban", "<player> - Opens the add ban window and fills out Name/SteamID automatically if a player was specified. (say: !xban)" )
+	ulx.addToHelpManually( "Menus", "xgui fban", "<player|steamid> - Opens the add ban window, freezes the specified player, and fills out the Name/SteamID automatically. (say: !fban)" )
+	ulx.addToHelpManually( "Menus", "xgui xban", "<player|steamid> - Opens the add ban window and fills out Name/SteamID automatically if a connected player matches. (say: !xban)" )
 end
 
 function bans.postinit()

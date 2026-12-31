@@ -1,5 +1,17 @@
 local CATEGORY_NAME = "User Management"
 
+local function normalizeID( id )
+	if not id then return "" end
+	id = string.Trim( tostring( id ) )
+	if id:match( "^7656119%d%d%d%d%d%d%d%d%d%d$" ) and util.SteamIDFrom64 then
+		local converted = util.SteamIDFrom64( id )
+		if converted and converted ~= "STEAM_0:0:0" then
+			return converted:upper()
+		end
+	end
+	return id:upper()
+end
+
 local function checkForValidId( calling_ply, id )
 	if id == "BOT" or id == "NULL" then -- Bot check
 		return true
@@ -48,8 +60,12 @@ local usermanagementhelp = ulx.command( CATEGORY_NAME, "ulx usermanagementhelp",
 usermanagementhelp:defaultAccess( ULib.ACCESS_ALL )
 usermanagementhelp:help( "See the user management help." )
 
+local function getAuthKey( ply )
+	return ULib.ucl.getAuthKey and ULib.ucl.getAuthKey( ply ) or ply:UniqueID()
+end
+
 function ulx.adduser( calling_ply, target_ply, group_name )
-	local userInfo = ULib.ucl.authed[ target_ply:UniqueID() ]
+	local userInfo = ULib.ucl.authed[ getAuthKey( target_ply ) ]
 
 	local id = ULib.ucl.getUserRegisteredID( target_ply )
 	if not id then id = target_ply:SteamID() end
@@ -69,7 +85,7 @@ adduser:defaultAccess( ULib.ACCESS_SUPERADMIN )
 adduser:help( "Add a user to specified group." )
 
 function ulx.adduserid( calling_ply, id, group_name )
-	id = id:upper() -- Steam id needs to be upper
+	id = normalizeID( id ) -- Steam id needs to be upper (supports SteamID64)
 
 	-- Check for valid and properly formatted ID
 	if not checkForValidId( calling_ply, id ) then return false end
@@ -100,7 +116,7 @@ function ulx.removeuser( calling_ply, target_ply )
 		ulx.clearTempGroup( id, "manual_removeuser" )
 	end
 
-	ULib.ucl.removeUser( target_ply:UniqueID() )
+	ULib.ucl.removeUser( getAuthKey( target_ply ) )
 
 	ulx.fancyLogAdmin( calling_ply, "#A removed all access rights from #T", target_ply )
 end
@@ -110,7 +126,7 @@ removeuser:defaultAccess( ULib.ACCESS_SUPERADMIN )
 removeuser:help( "Permanently removes a user's access." )
 
 function ulx.removeuserid( calling_ply, id )
-	id = id:upper() -- Steam id needs to be upper
+	id = normalizeID( id ) -- Steam id needs to be upper (supports SteamID64)
 
 	-- Check for valid and properly formatted ID
 	if not checkForValidId( calling_ply, id ) then return false end
@@ -172,7 +188,7 @@ userallow:help( "Add to a user's access." )
 
 function ulx.userallowid( calling_ply, id, access_string, access_tag )
 	if access_tag then access_tag = access_tag end
-	id = id:upper() -- Steam id needs to be upper
+	id = normalizeID( id ) -- Steam id needs to be upper (supports SteamID64)
 
 	-- Check for valid and properly formatted ID
 	if not checkForValidId( calling_ply, id ) then return false end
@@ -209,9 +225,10 @@ userallowid:defaultAccess( ULib.ACCESS_SUPERADMIN )
 userallowid:help( "Add to a user's access." )
 
 function ulx.userdeny( calling_ply, target_ply, access_string, should_use_neutral )
-	local success = ULib.ucl.userAllow( target_ply:UniqueID(), access_string, should_use_neutral, true )
+	local authKey = getAuthKey( target_ply )
+	local success = ULib.ucl.userAllow( authKey, access_string, should_use_neutral, true )
 	if should_use_neutral then
-		success = success or ULib.ucl.userAllow( target_ply:UniqueID(), access_string, should_use_neutral, false ) -- Remove from both lists
+		success = success or ULib.ucl.userAllow( authKey, access_string, should_use_neutral, false ) -- Remove from both lists
 	end
 
 	if should_use_neutral then
@@ -236,7 +253,7 @@ userdeny:defaultAccess( ULib.ACCESS_SUPERADMIN )
 userdeny:help( "Remove from a user's access." )
 
 function ulx.userdenyid( calling_ply, id, access_string, should_use_neutral )
-	id = id:upper() -- Steam id needs to be upper
+	id = normalizeID( id ) -- Steam id needs to be upper (supports SteamID64)
 
 	-- Check for valid and properly formatted ID
 	if not checkForValidId( calling_ply, id ) then return false end
@@ -390,7 +407,7 @@ if SERVER then
 
 	local function findOnlinePlayerByID( id )
 		for _, ply in ipairs( player.GetAll() ) do
-			if ply:SteamID() == id or ply:UniqueID() == id or ULib.splitPort( ply:IPAddress() ) == id then
+			if ply:SteamID() == id or ply:SteamID64() == id or ply:UniqueID() == id or ULib.splitPort( ply:IPAddress() ) == id then
 				return ply
 			end
 		end
@@ -545,7 +562,7 @@ if SERVER then
 		local now = os.time()
 		local expires = now + durationSeconds
 
-		local userInfo = ( IsValid( onlinePly ) and ULib.ucl.authed[ onlinePly:UniqueID() ] ) or ULib.ucl.users[ id ] or ULib.DEFAULT_GRANT_ACCESS
+		local userInfo = ( IsValid( onlinePly ) and ULib.ucl.authed[ getAuthKey( onlinePly ) ] ) or ULib.ucl.users[ id ] or ULib.DEFAULT_GRANT_ACCESS
 		local allows = userInfo and userInfo.allow or {}
 		local denies = userInfo and userInfo.deny or {}
 
@@ -669,7 +686,7 @@ tempadduser:defaultAccess( ULib.ACCESS_SUPERADMIN )
 tempadduser:help( "Temporarily add a user to a group; automatically returns them to their previous group when expired." )
 
 function ulx.tempadduserid( calling_ply, id, group_name, minutes )
-	id = id:upper()
+	id = normalizeID( id )
 	if not checkForValidId( calling_ply, id ) then return false end
 
 	local adminName = IsValid( calling_ply ) and calling_ply:Nick() or "(Console)"

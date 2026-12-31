@@ -309,10 +309,19 @@ local function optionsDraw()
 end
 
 
+local curVoteResults
+
+net.Receive( "ulx_vote_cancel", function()
+	curVote = nil
+end )
+
 net.Receive( "ulx_vote", function( ln )
 	local title = net.ReadString()
 	local timeout = net.ReadInt(16)
 	local options = net.ReadTable()
+
+	-- Hide any previous results popup so it doesn't overlap with the new vote prompt
+	curVoteResults = nil
 
 	local function callback( id )
 		if id == 0 then id = 10 end
@@ -345,6 +354,241 @@ net.Receive( "ulx_vote", function( ln )
 		duration = math.max( 0.001, timeout ),
 		endtime = now + timeout,
 	}
+end )
+
+local function buildVoteResultsLayout( res, titleFont, bodyFont, keyFont, smallFont )
+	local pad = 12
+	local rowGap = 6
+	local barTrackH = 6
+	local minW = 270
+	local maxW = math.max( minW, math.min( 390, math.floor( ScrW() * 0.38 ) ) )
+
+	surface.SetFont( titleFont )
+	local titleW, titleLineH = surface.GetTextSize( res.title )
+	local desiredW = titleW + pad * 2 + 8
+
+	surface.SetFont( bodyFont )
+	local _, bodyLineH = surface.GetTextSize( "Ag" )
+
+	local totalCast = res.totalVotes
+	local topVotes = ( res.entries[ 1 ] and res.entries[ 1 ].votes ) or 0
+
+	local rows = {}
+	for idx, e in ipairs( res.entries ) do
+		local pct = totalCast > 0 and math.Round( ( e.votes / totalCast ) * 100 ) or 0
+		local statText = string.format( "%d / %d (%d%%)", e.votes, totalCast, pct )
+		surface.SetFont( keyFont )
+		local statW = surface.GetTextSize( statText )
+		surface.SetFont( bodyFont )
+		local optW = surface.GetTextSize( e.text )
+		desiredW = math.max( desiredW, optW + statW + pad * 2 + 28 )
+
+		table.insert( rows, {
+			text = e.text,
+			votes = e.votes,
+			frac = totalCast > 0 and math.Clamp( e.votes / totalCast, 0, 1 ) or 0,
+			statText = statText,
+			statW = statW,
+			isWinner = ( topVotes > 0 and e.votes == topVotes ),
+		} )
+	end
+
+	local cardW = math.Clamp( math.ceil( desiredW ), minW, maxW )
+	local titleLines = wrapTextLines( res.title, titleFont, cardW - pad * 2 )
+
+	local rowsH = 0
+	for idx, row in ipairs( rows ) do
+		local labelMaxW = math.max( 80, cardW - pad * 2 - row.statW - 22 )
+		row.lines = wrapTextLines( row.text, bodyFont, labelMaxW )
+		row.h = math.max( 38, #row.lines * ( bodyLineH + 2 ) + barTrackH + 16 )
+		rowsH = rowsH + row.h
+		if idx < #rows then
+			rowsH = rowsH + rowGap
+		end
+	end
+
+	surface.SetFont( smallFont )
+	local _, smallLineH = surface.GetTextSize( "Ag" )
+
+	local eyebrowH = 18
+	local headerH = pad + eyebrowH + 5 + #titleLines * ( titleLineH + 2 ) + 10
+	local timerBarH = 2
+	local footerH = smallLineH + 10
+	local totalH = headerH + timerBarH + 10 + rowsH + 8 + footerH + 4
+
+	res.layout = {
+		scrW = ScrW(),
+		titleFont = titleFont,
+		pad = pad,
+		rowGap = rowGap,
+		barTrackH = barTrackH,
+		cardW = cardW,
+		totalH = totalH,
+		eyebrowH = eyebrowH,
+		headerH = headerH,
+		timerBarH = timerBarH,
+		titleLineH = titleLineH,
+		bodyLineH = bodyLineH,
+		smallLineH = smallLineH,
+		titleLines = titleLines,
+		rows = rows,
+	}
+end
+
+net.Receive( "ulx_vote_results", function()
+	local title = net.ReadString()
+	local totalVotes = net.ReadUInt( 16 )
+	local duration = math.max( 3, net.ReadUInt( 8 ) )
+	local count = net.ReadUInt( 8 )
+	local entries = {}
+	for i = 1, count do
+		table.insert( entries, {
+			text = net.ReadString(),
+			votes = net.ReadUInt( 16 ),
+		} )
+	end
+
+	-- Don't override an active vote prompt if one is already open
+	if curVote then return end
+
+	local now = CurTime()
+	curVoteResults = {
+		title = title,
+		totalVotes = totalVotes,
+		entries = entries,
+		startTime = now,
+		duration = duration,
+		endtime = now + duration,
+	}
+end )
+
+hook.Add( "HUDPaint", "ULX_VoteResultsHUD", function()
+	if not curVoteResults or curVote then return end
+
+	local now = CurTime()
+	if now > curVoteResults.endtime then
+		curVoteResults = nil
+		return
+	end
+
+	local hasThemeFonts = xgui and xgui.theme ~= nil
+	local titleFont = hasThemeFonts and "XGUI_Header" or "DermaDefaultBold"
+	local bodyFont = hasThemeFonts and "XGUI_Body" or "DermaDefault"
+	local bodyBoldFont = hasThemeFonts and "XGUI_BodyBold" or "DermaDefaultBold"
+	local keyFont = hasThemeFonts and "XGUI_SmallBold" or "DermaDefaultBold"
+	local smallFont = hasThemeFonts and "XGUI_Small" or "DermaDefault"
+
+	if not curVoteResults.layout or curVoteResults.layout.scrW ~= ScrW() or curVoteResults.layout.titleFont ~= titleFont then
+		buildVoteResultsLayout( curVoteResults, titleFont, bodyFont, keyFont, smallFont )
+	end
+
+	local L = curVoteResults.layout
+	local th = getVoteTheme()
+
+	local elapsed = math.max( 0, now - curVoteResults.startTime )
+	local remaining = math.max( 0, curVoteResults.endtime - now )
+	local inEase = 1 - math.pow( 1 - math.Clamp( elapsed / 0.18, 0, 1 ), 3 )
+	local outAlpha = math.Clamp( remaining / 0.35, 0, 1 )
+	local alphaFrac = inEase * outAlpha
+	local barGrow = 1 - math.pow( 1 - math.Clamp( elapsed / 0.38, 0, 1 ), 3 )
+
+	local x = math.floor( 16 - ( 1 - inEase ) * 18 )
+	local y = math.Clamp( math.floor( ScrH() * 0.42 - L.totalH * 0.5 ), 16, math.max( 16, ScrH() - L.totalH - 16 ) )
+	local w = L.cardW
+	local h = L.totalH
+
+	-- Card frame
+	draw.RoundedBox( 4, x, y, w, h, scaleAlpha( th.border, alphaFrac ) )
+	draw.RoundedBox( 3, x + 1, y + 1, w - 2, h - 2, scaleAlpha( th.bgWindow, alphaFrac ) )
+
+	-- Header
+	draw.RoundedBoxEx( 3, x + 1, y + 1, w - 2, L.headerH - 1, scaleAlpha( th.headerWindow, alphaFrac ), true, true, false, false )
+	surface.SetDrawColor( scaleAlpha( th.accent, alphaFrac ) )
+	surface.DrawRect( x + 1, y + 1, w - 2, 2 )
+
+	local ey = y + L.pad
+	draw.SimpleText( "Vote Results", keyFont, x + L.pad, ey + L.eyebrowH * 0.5, scaleAlpha( th.textMuted, alphaFrac ), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
+
+	local castLabel = curVoteResults.totalVotes == 1 and "1 vote cast" or ( tostring( curVoteResults.totalVotes ) .. " votes cast" )
+	draw.SimpleText( castLabel, keyFont, x + w - L.pad, ey + L.eyebrowH * 0.5, scaleAlpha( th.accent, alphaFrac ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER )
+
+	local ty = ey + L.eyebrowH + 5
+	local textCol = scaleAlpha( th.text, alphaFrac )
+	for _, line in ipairs( L.titleLines ) do
+		draw.SimpleText( line, titleFont, x + L.pad, ty, textCol, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+		ty = ty + L.titleLineH + 2
+	end
+
+	-- Display timer bar
+	local barY = y + L.headerH
+	local timeFrac = math.Clamp( remaining / curVoteResults.duration, 0, 1 )
+	surface.SetDrawColor( scaleAlpha( th.borderSubtle, alphaFrac ) )
+	surface.DrawRect( x + 1, barY, w - 2, L.timerBarH )
+	local tFillW = math.floor( ( w - 2 ) * timeFrac )
+	if tFillW > 0 then
+		surface.SetDrawColor( scaleAlpha( th.accent, alphaFrac ) )
+		surface.DrawRect( x + 1, barY, tFillW, L.timerBarH )
+	end
+
+	-- Option result bars (winner on top, sorted descending by votes)
+	local oy = barY + L.timerBarH + 10
+	local rowBorderCol = scaleAlpha( th.borderSubtle, alphaFrac )
+	local rowBgCol = scaleAlpha( th.surface, alphaFrac )
+	local winBorderCol = scaleAlpha( th.accent, alphaFrac )
+	local winBgCol = Color(
+		math.floor( th.surface.r * 0.85 + th.accent.r * 0.15 ),
+		math.floor( th.surface.g * 0.85 + th.accent.g * 0.15 ),
+		math.floor( th.surface.b * 0.85 + th.accent.b * 0.15 ),
+		math.floor( ( th.surface.a or 255 ) * alphaFrac )
+	)
+	local trackCol = scaleAlpha( th.input or th.headerWindow, alphaFrac )
+	local winFillCol = scaleAlpha( th.accent, alphaFrac )
+	local otherFillCol = scaleAlpha( th.buttonHover or th.border, alphaFrac )
+	local mutedCol = scaleAlpha( th.textMuted, alphaFrac )
+
+	for _, row in ipairs( L.rows ) do
+		local rx = x + L.pad
+		local rw = w - L.pad * 2
+		local rh = row.h
+
+		draw.RoundedBox( 3, rx, oy, rw, rh, row.isWinner and winBorderCol or rowBorderCol )
+		draw.RoundedBox( 2, rx + 1, oy + 1, rw - 2, rh - 2, row.isWinner and winBgCol or rowBgCol )
+
+		-- Option text & vote count / percentage
+		local rty = oy + 6
+		local lblFont = row.isWinner and bodyBoldFont or bodyFont
+		for _, line in ipairs( row.lines ) do
+			draw.SimpleText( line, lblFont, rx + 8, rty, textCol, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+			rty = rty + L.bodyLineH + 2
+		end
+		draw.SimpleText( row.statText, keyFont, rx + rw - 8, oy + 7, row.isWinner and winFillCol or mutedCol, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP )
+
+		-- Progress bar (percentage of cast votes only)
+		local bx = rx + 8
+		local bw = rw - 16
+		local by = oy + rh - L.barTrackH - 6
+		draw.RoundedBox( 2, bx, by, bw, L.barTrackH, trackCol )
+		local fillW = math.floor( bw * row.frac * barGrow )
+		if fillW > 0 then
+			draw.RoundedBox( 2, bx, by, math.max( 3, fillW ), L.barTrackH, row.isWinner and winFillCol or otherFillCol )
+		end
+
+		oy = oy + rh + L.rowGap
+	end
+
+	-- Footer summary
+	local footerY = y + h - L.smallLineH - 8
+	local footerText
+	if curVoteResults.totalVotes <= 0 then
+		footerText = "No votes were cast."
+	elseif #L.rows >= 2 and L.rows[ 1 ].votes == L.rows[ 2 ].votes then
+		footerText = "Result: Tie (" .. tostring( L.rows[ 1 ].votes ) .. " votes each)"
+	elseif L.rows[ 1 ] then
+		footerText = "Winner: " .. L.rows[ 1 ].text
+	else
+		footerText = "Vote complete."
+	end
+	draw.SimpleText( footerText, smallFont, x + L.pad, footerY, mutedCol, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
 end )
 
 -- Any language stuff for ULX should go here...

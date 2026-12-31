@@ -1,32 +1,58 @@
 local CATEGORY_NAME = "Utility"
 
+local function normalizeSteamID( id )
+	if not id then return "" end
+	id = string.Trim( tostring( id ) )
+	if id:match( "^7656119%d%d%d%d%d%d%d%d%d%d$" ) and util.SteamIDFrom64 then
+		local converted = util.SteamIDFrom64( id )
+		if converted and converted ~= "STEAM_0:0:0" then
+			return converted:upper()
+		end
+	end
+	return id:upper()
+end
+
 ------------------------------ Who ------------------------------
 function ulx.who( calling_ply, steamid )
 	if not steamid or steamid == "" then
-		ULib.console( calling_ply, "ID Name                            Group" )
+		ULib.console( calling_ply, "ID   Name                            SteamID                Group" )
 
 		local players = player.GetAll()
-		for _, player in ipairs( players ) do
-			local id = tostring( player:UserID() )
-			local nick = utf8.force( player:Nick() )
-			local text = string.format( "%i%s %s%s ", id, string.rep( " ", 2 - id:len() ), nick, string.rep( " ", 31 - utf8.len( nick ) ) )
-
-			text = text .. player:GetUserGroup()
+		for _, ply in ipairs( players ) do
+			local id = tostring( ply:UserID() )
+			local nick = utf8.force( ply:Nick() )
+			local sid = ply:SteamID()
+			local grp = ply:GetUserGroup()
+			if SERVER and ulx.tempGroups and ulx.tempGroups[ sid ] then
+				local rem = math.max( 0, ( tonumber( ulx.tempGroups[ sid ].expires ) or 0 ) - os.time() )
+				grp = grp .. " (Temp: " .. ULib.secondsToStringTime( rem ) .. " left)"
+			end
+			local text = string.format(
+				"%s%s %s%s %s%s %s",
+				id, string.rep( " ", math.max( 1, 4 - id:len() ) ),
+				nick, string.rep( " ", math.max( 1, 31 - utf8.len( nick ) ) ),
+				sid, string.rep( " ", math.max( 1, 22 - sid:len() ) ),
+				grp
+			)
 
 			ULib.console( calling_ply, text )
 		end
 	else
-		data = ULib.ucl.getUserInfoFromID( steamid )
+		steamid = normalizeSteamID( steamid )
+		local data = ULib.ucl.getUserInfoFromID( steamid )
 
 		if not data then
 			ULib.console( calling_ply, "No information for provided id exists" )
 		else
 			ULib.console( calling_ply, "   ID: " .. steamid )
-			ULib.console( calling_ply, " Name: " .. data.name )
-			ULib.console( calling_ply, "Group: " .. data.group )
+			ULib.console( calling_ply, " Name: " .. ( data.name or "<Unknown>" ) )
+			ULib.console( calling_ply, "Group: " .. ( data.group or ULib.ACCESS_ALL ) )
+			if SERVER and ulx.tempGroups and ulx.tempGroups[ steamid ] then
+				local entry = ulx.tempGroups[ steamid ]
+				local rem = math.max( 0, ( tonumber( entry.expires ) or 0 ) - os.time() )
+				ULib.console( calling_ply, " Temp: Expires in " .. ULib.secondsToStringTime( rem ) .. " (returns to " .. ( entry.return_group or ULib.ACCESS_ALL ) .. ")" )
+			end
 		end
-
-
 	end
 end
 local who = ulx.command( CATEGORY_NAME, "ulx who", ulx.who )
@@ -176,9 +202,88 @@ ban:addParam{ type=ULib.cmds.StringArg, hint="reason", ULib.cmds.optional, ULib.
 ban:defaultAccess( ULib.ACCESS_ADMIN )
 ban:help( "Bans target." )
 
+local function groupInheritsFromOrIs( targetGroup, checkGroup )
+	if not targetGroup or not checkGroup then return false end
+	if targetGroup == checkGroup then return true end
+	if checkGroup == ULib.ACCESS_ALL then return true end
+	local cur = targetGroup
+	local visited = {}
+	while cur and not visited[ cur ] do
+		visited[ cur ] = true
+		if cur == checkGroup then return true end
+		cur = ULib.ucl.groupInheritsFrom( cur )
+	end
+	return false
+end
+
+function ulx.canTargetSteamID( calling_ply, steamid, target_ply )
+	if not IsValid( calling_ply ) then return true end -- Console can target anyone
+
+	local callerGroup = calling_ply:GetUserGroup()
+	local groupInfo = ULib.ucl.groups[ callerGroup ]
+	local canTarget = groupInfo and groupInfo.can_target
+	if not canTarget or canTarget == "" or canTarget == "*" then
+		return true
+	end
+
+	-- Online target: use ULib's native target matching
+	if IsValid( target_ply ) then
+		local allowed = ULib.getUsers( canTarget, true, calling_ply )
+		if istable( allowed ) then
+			for _, p in ipairs( allowed ) do
+				if p == target_ply then return true end
+			end
+		end
+		return false
+	end
+
+	-- Offline target: evaluate caller's can_target against registered UCL group
+	steamid = normalizeSteamID( steamid )
+	local userInfo = ULib.ucl.users[ steamid ]
+	local targetGroup = ( userInfo and userInfo.group ) or ULib.ACCESS_ALL
+	local isSelf = ( calling_ply:SteamID() == steamid )
+
+	local tokens = string.Explode( ",", canTarget )
+	local hasPositiveRule = false
+	local matchedPositive = false
+
+	for _, rawTok in ipairs( tokens ) do
+		local tok = string.Trim( rawTok )
+		if tok ~= "" then
+			local negated = ( tok:sub( 1, 1 ) == "!" )
+			if negated then tok = tok:sub( 2 ) end
+
+			local matches = false
+			if tok == "*" then
+				matches = true
+			elseif tok == "^" then
+				matches = isSelf
+			elseif tok:sub( 1, 1 ) == "%" then
+				matches = groupInheritsFromOrIs( targetGroup, tok:sub( 2 ) )
+			elseif tok:sub( 1, 1 ) == "#" then
+				matches = ( targetGroup == tok:sub( 2 ) )
+			elseif tok:sub( 1, 1 ) == "$" then
+				matches = ( normalizeSteamID( tok:sub( 2 ) ) == steamid )
+			end
+
+			if negated then
+				if matches then return false end
+			else
+				hasPositiveRule = true
+				if matches then matchedPositive = true end
+			end
+		end
+	end
+
+	if hasPositiveRule and not matchedPositive then
+		return false
+	end
+	return true
+end
+
 ------------------------------ BanID ------------------------------
 function ulx.banid( calling_ply, steamid, minutes, reason )
-	steamid = steamid:upper()
+	steamid = normalizeSteamID( steamid )
 	if not ULib.isValidSteamID( steamid ) then
 		ULib.tsayError( calling_ply, "Invalid steamid." )
 		return
@@ -196,6 +301,12 @@ function ulx.banid( calling_ply, steamid, minutes, reason )
 
 	if target_ply and (target_ply:IsListenServerHost() or target_ply:IsBot()) then
 		ULib.tsayError( calling_ply, "This player is immune to banning", true )
+		return
+	end
+
+	if not ulx.canTargetSteamID( calling_ply, steamid, target_ply ) then
+		local display = name or ( ULib.ucl.users[ steamid ] and ULib.ucl.users[ steamid ].name ) or steamid
+		ULib.tsayError( calling_ply, "You cannot target " .. display .. "!", true )
 		return
 	end
 
@@ -220,7 +331,7 @@ banid:defaultAccess( ULib.ACCESS_SUPERADMIN )
 banid:help( "Bans steamid." )
 
 function ulx.unban( calling_ply, steamid )
-	steamid = steamid:upper()
+	steamid = normalizeSteamID( steamid )
 	if not ULib.isValidSteamID( steamid ) then
 		ULib.tsayError( calling_ply, "Invalid steamid." )
 		return
@@ -264,6 +375,10 @@ function ulx.noclip( calling_ply, target_plys )
 				ULib.tsayError( calling_ply, v:Nick() .. " can't be noclipped right now.", true )
 			end
 		end
+	end
+
+	if #affected_plys > 0 then
+		ulx.fancyLogAdmin( calling_ply, "#A toggled noclip on #T", affected_plys )
 	end
 end
 local noclip = ulx.command( CATEGORY_NAME, "ulx noclip", ulx.noclip, "!noclip" )

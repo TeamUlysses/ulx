@@ -107,16 +107,21 @@ function xgui.init()
 	end
 	xgui.addCmd( "getdata", xgui.getdata )
 
+	local function getPlayerKey( ply )
+		return ULib.ucl.getAuthKey and ULib.ucl.getAuthKey( ply ) or ply:UniqueID()
+	end
+
 	--Let the server know when players are/aren't ready to receive data.
 	function xgui.getInstalled( ply )
 		ULib.clientRPC( ply, "xgui.getInstalled" )
-		xgui.readyPlayers[ply:UniqueID()] = 1
+		xgui.readyPlayers[getPlayerKey( ply )] = 1
 	end
 	xgui.addCmd( "getInstalled", xgui.getInstalled )
 
 	function xgui.onDisconnect( ply )
-		xgui.activeUsers[ply:UniqueID()] = nil
-		xgui.readyPlayers[ply:UniqueID()] = nil
+		local pkey = getPlayerKey( ply )
+		xgui.activeUsers[pkey] = nil
+		xgui.readyPlayers[pkey] = nil
 	end
 	hook.Add( "PlayerDisconnected", "xgui_ply_disconnect", xgui.onDisconnect )
 
@@ -157,27 +162,29 @@ function xgui.init()
 		end
 
 		plys = plyToTable( plys )
+		local fetchedData = {}
 
 		for k, ply in pairs( plys ) do
-			if not xgui.readyPlayers[ply:UniqueID()] then return end --Ignore requests to players who are not ready, they'll get the data as soon as they can.
+			local pkey = getPlayerKey( ply )
+			if not xgui.readyPlayers[pkey] then return end --Ignore requests to players who are not ready, they'll get the data as soon as they can.
 
 			-- print("vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv")
-			-- print("sendDataTable attempt. Will defer?", xgui.activeUsers[ply:UniqueID()] and not forceSend)
+			-- print("sendDataTable attempt. Will defer?", xgui.activeUsers[pkey] and not forceSend)
 			-- PrintTable(datatypes)
 			-- print(debug.traceback())
 			-- print("^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^")
 
-			if xgui.activeUsers[ply:UniqueID()] and not forceSend then --If data is currently being sent to the client
+			if xgui.activeUsers[pkey] and not forceSend then --If data is currently being sent to the client
 				for _, dtype in ipairs( datatypes ) do
 					local exists = false
-					for _,existingArg in ipairs(xgui.activeUsers[ply:UniqueID()].tables) do
+					for _,existingArg in ipairs(xgui.activeUsers[pkey].tables) do
 						if dtype == existingArg then exists=true break end
 					end
-					if not exists then table.insert( xgui.activeUsers[ply:UniqueID()].tables, dtype ) end
+					if not exists then table.insert( xgui.activeUsers[pkey].tables, dtype ) end
 					--Clear any events relating to this data type, since those changes will be reflected whenever the new table is sent.
-					for i=#xgui.activeUsers[ply:UniqueID()].events,1,-1 do
-						if xgui.activeUsers[ply:UniqueID()].events[i][2] == dtype then
-							table.remove( xgui.activeUsers[ply:UniqueID()].events, i )
+					for i=#xgui.activeUsers[pkey].events,1,-1 do
+						if xgui.activeUsers[pkey].events[i][2] == dtype then
+							table.remove( xgui.activeUsers[pkey].events, i )
 						end
 					end
 				end
@@ -189,14 +196,17 @@ function xgui.init()
 				if xgui.dataTypes[dtype] then
 					local data = xgui.dataTypes[dtype]
 					if ULib.ucl.query( ply, data.access ) then
-						local t = data.getData()
+						if fetchedData[dtype] == nil then
+							fetchedData[dtype] = data.getData() or false
+						end
+						local t = fetchedData[dtype] or nil
 						local size = data.maxchunk or 0 --Split the table into "chunks" of per-datatype specified size to even out data flow. 0 to disable
-						if t and table.Count( t ) > size and size ~= 0 then
+						if t and size ~= 0 and table.Count( t ) > size then
 							table.insert( chunks, { 5, dtype } ) --Signify beginning of split chunks
 							local c = 1
 							local part = {}
-							for key, data in pairs( t ) do
-								part[key] = data
+							for key, val in pairs( t ) do
+								part[key] = val
 								c = c + 1
 								if c > size then
 									table.insert( chunks, { 1, dtype, part } )
@@ -207,7 +217,7 @@ function xgui.init()
 							table.insert( chunks, { 1, dtype, part } )
 							table.insert( chunks, { 6, dtype } ) --Signify end of split chunks
 						else
-							table.insert( chunks, { 1, dtype, data.getData() } )
+							table.insert( chunks, { 1, dtype, t } )
 						end
 					else
 						table.insert( chunks, { 0, dtype } )
@@ -244,15 +254,16 @@ function xgui.init()
 	function xgui.sendDataEvent( plys, evtype, dtype, entry )
 		plys = plyToTable( plys )
 		for k, ply in pairs( plys ) do
+			local pkey = getPlayerKey( ply )
 
 			-- print("vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv")
-			-- print("sendDataEvent attempt. Will defer?", xgui.activeUsers[ply:UniqueID()])
+			-- print("sendDataEvent attempt. Will defer?", xgui.activeUsers[pkey])
 			-- print(evtype, dtype, entry)
 			-- print(debug.traceback())
 			-- print("^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^")
 
-			if xgui.activeUsers[ply:UniqueID()] then
-				table.insert( xgui.activeUsers[ply:UniqueID()].events, { evtype, dtype, entry } )
+			if xgui.activeUsers[pkey] then
+				table.insert( xgui.activeUsers[pkey].events, { evtype, dtype, entry } )
 				return
 			end
 
@@ -264,26 +275,28 @@ function xgui.init()
 
 	function xgui.sendChunks( ply, chunks )
 		ULib.clientRPC( ply, "xgui.expectChunks", #chunks )
-		if not xgui.activeUsers[ply:UniqueID()] then xgui.activeUsers[ply:UniqueID()] = { tables={}, events={} } end
+		local pkey = getPlayerKey( ply )
+		if not xgui.activeUsers[pkey] then xgui.activeUsers[pkey] = { tables={}, events={} } end
 		for _, chunk in ipairs( chunks ) do
 			ULib.queueFunctionCall( ULib.clientRPC, ply, "xgui.getChunk", chunk[1], chunk[2], chunk[3] )
 		end
 	end
 
 	function xgui.chunksFinished( ply )
-		if xgui.activeUsers[ply:UniqueID()] then
-			if #xgui.activeUsers[ply:UniqueID()].tables > 0 then --Data tables have been requested while the player was transferring data
-				xgui.sendDataTable( ply, xgui.activeUsers[ply:UniqueID()].tables, true )
-				xgui.activeUsers[ply:UniqueID()].tables = {}
-			elseif #xgui.activeUsers[ply:UniqueID()].events > 0 then --No data tables are needed, and events have occurred while the player was transferring data
+		local pkey = getPlayerKey( ply )
+		if xgui.activeUsers[pkey] then
+			if #xgui.activeUsers[pkey].tables > 0 then --Data tables have been requested while the player was transferring data
+				xgui.sendDataTable( ply, xgui.activeUsers[pkey].tables, true )
+				xgui.activeUsers[pkey].tables = {}
+			elseif #xgui.activeUsers[pkey].events > 0 then --No data tables are needed, and events have occurred while the player was transferring data
 				local chunks = {}
-				for _,v in ipairs( xgui.activeUsers[ply:UniqueID()].events ) do
+				for _,v in ipairs( xgui.activeUsers[pkey].events ) do
 					table.insert( chunks, v )
 				end
 				xgui.sendChunks( ply, chunks )
-				xgui.activeUsers[ply:UniqueID()].events = {}
+				xgui.activeUsers[pkey].events = {}
 			else --Client is up-to-date!
-				xgui.activeUsers[ply:UniqueID()] = nil
+				xgui.activeUsers[pkey] = nil
 			end
 		end
 	end
@@ -325,8 +338,9 @@ function xgui.postInit()
 
 	--Fix any users who requested data before the server was ready
 	for _, ply in pairs( player.GetAll() ) do
+		local pkey = ULib.ucl.getAuthKey and ULib.ucl.getAuthKey( ply ) or ply:UniqueID()
 		for UID, data in pairs( xgui.activeUsers ) do
-			if ply:UniqueID() == UID then
+			if pkey == UID then
 				ULib.clientRPC( ply, "xgui.getChunk", -1, "Initializing..." )
 			end
 		end

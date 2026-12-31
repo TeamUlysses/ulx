@@ -13,17 +13,28 @@ rcon:help( "Execute command on server console." )
 
 function ulx.luaRun( calling_ply, command )
 	local return_results = false
-	if command:sub( 1, 1 ) == "=" then
-		command = "tmp_var" .. command
+	local code = command
+	if code:sub( 1, 1 ) == "=" then
+		code = "return " .. code:sub( 2 )
 		return_results = true
 	end
 
-	RunString( command )
+	local fn = CompileString( code, "ulx_luarun", false )
+	if type( fn ) == "string" then
+		ULib.console( calling_ply, "Lua syntax error: " .. fn:gsub( "%%", "<p>" ) )
+		return
+	end
+
+	local ok, result = pcall( fn )
+	if not ok then
+		ULib.console( calling_ply, "Lua runtime error: " .. tostring( result ):gsub( "%%", "<p>" ) )
+		return
+	end
 
 	if return_results then
-		if type( tmp_var ) == "table" then
+		if type( result ) == "table" then
 			ULib.console( calling_ply, "Result:" )
-			local lines = ULib.explode( "\n", ulx.dumpTable( tmp_var ) )
+			local lines = ULib.explode( "\n", ulx.dumpTable( result ) )
 			local chunk_size = 50
 			for i=1, #lines, chunk_size do -- Break it up so we don't overflow the client
 				ULib.queueFunctionCall( function()
@@ -33,7 +44,7 @@ function ulx.luaRun( calling_ply, command )
 				end )
 			end
 		else
-			ULib.console( calling_ply, "Result: " .. tostring( tmp_var ):gsub( "%%", "<p>" ) )
+			ULib.console( calling_ply, "Result: " .. tostring( result ):gsub( "%%", "<p>" ) )
 		end
 	end
 
@@ -93,11 +104,13 @@ function ulx.ent( calling_ply, classname, params )
 
 	newEnt:SetPos( vector ) -- Note that the position can be overridden by the user's flags
 
-	params:gsub( "([^|:\"]+)\"?:\"?([^|]+)", function( key, value )
-		key = key:Trim()
-		value = value:Trim()
-		newEnt:SetKeyValue( key, value )
-	end )
+	if params and params ~= "" then
+		params:gsub( "([^|:\"]+)\"?:\"?([^|]+)", function( key, value )
+			key = key:Trim()
+			value = value:Trim()
+			newEnt:SetKeyValue( key, value )
+		end )
+	end
 
 	newEnt:Spawn()
 	newEnt:Activate()

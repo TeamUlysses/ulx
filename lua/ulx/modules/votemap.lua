@@ -4,8 +4,16 @@
 ulx.votemaps = ulx.votemaps or {}
 local specifiedMaps = {}
 
+local votemapEnabledCvar = ulx.convar( "votemapEnabled", "1", _, ULib.ACCESS_ADMIN ) -- Enable/Disable the entire votemap command
+local votemapMintimeCvar = ulx.convar( "votemapMintime", "10", _, ULib.ACCESS_ADMIN ) -- Time after map change before votes count.
+local votemapWaittimeCvar = ulx.convar( "votemapWaittime", "5", _, ULib.ACCESS_ADMIN ) -- Time before a user must wait before they can change their vote.
+local votemapSuccessratioCvar = ulx.convar( "votemapSuccessratio", "0.5", _, ULib.ACCESS_ADMIN ) -- Ratio of (votes for map)/(total players) needed to change map. (Rounds up)
+local votemapMinvotesCvar = ulx.convar( "votemapMinvotes", "3", _, ULib.ACCESS_ADMIN ) -- Number of minimum votes needed to change map (Prevents llamas). This supersedes the above convar on small servers.
+local votemapVetotimeCvar = ulx.convar( "votemapVetotime", "30", _, ULib.ACCESS_ADMIN ) -- Time in seconds an admin has after a successful votemap to veto the vote. Set to 0 to disable.
+local votemapMapmodeCvar = ulx.convar( "votemapMapmode", "1", _, ULib.ACCESS_ADMIN ) -- 1 = Use all maps but what's specified below, 2 = Use only the maps specified below.
+
 local function init()
-	local mode = GetConVarNumber( "ulx_votemapMapmode" ) or 1
+	local mode = votemapMapmodeCvar:GetInt()
 	if mode == 1 then -- Add all but specified
 		local maps = file.Find( "maps/*.bsp", "GAME" )
 		for _, map in ipairs( maps ) do
@@ -31,14 +39,6 @@ local userMapvote = {} -- Indexed by player.
 local mapvotes = {} -- Indexed by map.
 ulx.timedVeto = nil
 
-ulx.convar( "votemapEnabled", "1", _, ULib.ACCESS_ADMIN ) -- Enable/Disable the entire votemap command
-ulx.convar( "votemapMintime", "10", _, ULib.ACCESS_ADMIN ) -- Time after map change before votes count.
-ulx.convar( "votemapWaittime", "5", _, ULib.ACCESS_ADMIN ) -- Time before a user must wait before they can change their vote.
-ulx.convar( "votemapSuccessratio", "0.5", _, ULib.ACCESS_ADMIN ) -- Ratio of (votes for map)/(total players) needed to change map. (Rounds up)
-ulx.convar( "votemapMinvotes", "3", _, ULib.ACCESS_ADMIN ) -- Number of minimum votes needed to change map (Prevents llamas). This supersedes the above convar on small servers.
-ulx.convar( "votemapVetotime", "30", _, ULib.ACCESS_ADMIN ) -- Time in seconds an admin has after a successful votemap to veto the vote. Set to 0 to disable.
-ulx.convar( "votemapMapmode", "1", _, ULib.ACCESS_ADMIN ) -- 1 = Use all maps but what's specified below, 2 = Use only the maps specified below.
-
 function ulx.votemapVeto( calling_ply )
 	if not ulx.timedVeto then
 		ULib.tsayError( calling_ply, "There's nothing to veto!", true )
@@ -62,7 +62,7 @@ function ulx.clearVotemaps()
 end
 
 function ulx.votemap( calling_ply, map )
-	if not ULib.toBool( GetConVarNumber( "ulx_votemapEnabled" ) ) then
+	if not votemapEnabledCvar:GetBool() then
 		ULib.tsayError( calling_ply, "The votemap command has been disabled by a server admin.", true )
 		return
 	end
@@ -86,7 +86,7 @@ function ulx.votemap( calling_ply, map )
 		return
 	end
 
-	local mintime = tonumber( GetConVarString( "ulx_votemapMintime" ) ) or 10
+	local mintime = votemapMintimeCvar:GetFloat()
 	if CurTime() < mintime * 60 then -- Minutes -> seconds
 		ULib.tsayError( calling_ply, "Sorry, you must wait " .. mintime .. " minutes after a map change before you can vote for another map.", true )
 		local timediff = mintime*60 - CurTime()
@@ -95,7 +95,7 @@ function ulx.votemap( calling_ply, map )
 	end
 
 	if userMapvote[ calling_ply ] then
-		local waittime = tonumber( GetConVarString( "ulx_votemapWaittime" ) ) or 5
+		local waittime = votemapWaittimeCvar:GetFloat()
 		if CurTime() - userMapvote[ calling_ply ].time < waittime * 60 then -- Minutes -> seconds
 			ULib.tsayError( calling_ply, "Sorry, you must wait " .. waittime .. " minutes before changing your vote.", true )
 			local timediff = waittime*60 - (CurTime() - userMapvote[ calling_ply ].time)
@@ -132,8 +132,8 @@ function ulx.votemap( calling_ply, map )
 	mapvotes[ mapid ] = mapvotes[ mapid ] or 0
 	mapvotes[ mapid ] = mapvotes[ mapid ] + 1
 
-	local minvotes = tonumber( GetConVarString( "ulx_votemapMinvotes" ) ) or 0
-	local successratio = tonumber( GetConVarString( "ulx_votemapSuccessratio" ) ) or 0.5
+	local minvotes = votemapMinvotesCvar:GetInt()
+	local successratio = votemapSuccessratioCvar:GetFloat()
 
 	local votes_needed = math.ceil( math.max( minvotes, successratio * #player.GetAll() ) ) -- Round up whatever the largest is.
 
@@ -142,7 +142,7 @@ function ulx.votemap( calling_ply, map )
 	ulx.logString( string.format( "%s voted for %s (%i/%i)", calling_ply:Nick(), ulx.votemaps[ mapid ], mapvotes[ mapid ], votes_needed ) )
 
 	if mapvotes[ mapid ] >= votes_needed then
-		local vetotime = tonumber( GetConVarString( "ulx_votemapVetotime" ) ) or 30
+		local vetotime = votemapVetotimeCvar:GetFloat()
 
 		local admins = {}
 		local players = player.GetAll()

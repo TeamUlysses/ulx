@@ -20,8 +20,10 @@ local function sendDataTo( ply )
 end
 
 local function assignTeam( ply )
-	local team = ULib.ucl.groups[ ply:GetUserGroup() ].team
-	if team then
+	if not IsValid( ply ) then return end
+	local groupData = ULib.ucl.groups[ ply:GetUserGroup() ]
+	local team = groupData and groupData.team
+	if team and team_by_name[ team.name ] then
 		local team_data = team_by_name[ team.name ]
 		ULib.queueFunctionCall( function()
 			if not ply:IsValid() then return end -- In case they drop quickly

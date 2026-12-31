@@ -1,6 +1,7 @@
 # ULX Changelog
 
 ## Upcoming - *(00/00/00)*
+* [ADD] Admins-Only Command Echo (`ulx logEcho 3`): Added a 4th echo mode that echoes full (non-anonymous) admin commands only to connected admins (controlled by the new `ulx seeadminechoes` access, default `admin`) and the dedicated console. Available in XGUI under Settings > Server > ULX Command/Event Echoes.
 * [ADD] Temporary Usergroups (SQLite): Added `ulx tempadduser` (`!tempadduser`) and `ulx tempadduserid` commands backed by SQLite (`ulx_tempgroups`), automatically returning users to their previous group on expiration, clearing temporary expiry if their group is changed manually, and resetting the timer when reapplied. Integrated a dedicated **Temp Groups** management view into XGUI's Groups tab to search, add, edit duration/group, make permanent, or revert temporary users live.
 * [ADD] Anti-LTAP: Server now tracks up to 30 recently disconnected players; added `ulx recent` (`!recent`) command and a "Recently Disconnected" submenu inside XGUI Bans > Ban... to pre-fill Name & SteamID for offline bans.
 * [ADD] Timed & Persistent Mute/Gag: `ulx mute` and `ulx gag` now accept an optional duration (e.g. `!mute Bob 10m`, `!gag Bob 1h`), automatically expire on timer, and persist across reconnects and server restarts (`data/ulx/mutes.txt`, `data/ulx/gags.txt`). Added `ulx unmuteid` and `ulx ungagid` commands plus live **Active Mutes** and **Active Gags** management sub-tabs inside XGUI's Bans tab.
@@ -16,9 +17,27 @@
 * [ADD] XGUI: Pinned Favorite commands (saved per client) and Recent commands list in the Commands tab.
 * [ADD] XGUI: Right-click Copy Name, Copy SteamID, Copy SteamID64, and Open Steam Profile context options across Commands, Bans, and Groups player lists.
 * [CHANGE] MOTD: Modernized `ulx.showMotdMenu` window to match the new XGUI theme with `ESC`-to-close and Open in Browser action for URL MOTDs.
-* [CHANGE] Voting HUD: Modernized the on-screen vote popup (`ulx_vote`) to dynamically match the active XGUI theme and accent colors, with two-step vote confirmation (press once to highlight, press again to confirm or choose another), a live countdown bar, keycap option badges (including fixing option 10 displaying `0`), word-wrapped titles/options, and smooth fade-in animation.
+* [CHANGE] Voting HUD & Results Popup: Modernized the on-screen vote popup (`ulx_vote`) to dynamically match the active XGUI theme and accent colors, with two-step vote confirmation, a live countdown bar, keycap option badges (including fixing option 10 displaying `0`), word-wrapped titles/options, and a new themed **Vote Results HUD** (`ulx_vote_results`) displaying animated progress bars sorted by votes cast (excluding non-votes) with the winning option highlighted at the top.
 * [ADD] XLIB: Added `xlib.makesearchbox`, `xlib.confirm`, and `xlib.notice` themed modal dialogs, cubic ease-out transitions, and live theme syncing across controls.
 * [ADD] XLIB: `makelistlayout` now has an option to skip creation of a scrollpanel and automatically syncs its width to its `DScrollPanel` canvas on resize.
+* [ADD] `ulx reply` (`!r`): Quickly reply to the last player who sent you a private message via `!p`, and added an alert sound ping (`buttons/blip1.wav`) for admins receiving `@` (`ulx asay`) messages (toggleable per client via `ulx_asaySound` or Settings > Client > General Settings).
+* [CHANGE] Improved `ulx jail` & `ulx jailtp`: Now supports readable time strings (e.g. `30s`, `5m`, `1h`, while keeping plain numbers as seconds for backwards compatibility), displays a themed on-screen jail countdown HUD to jailed players, ejects players from vehicles instead of deleting them, and safely handles server console invocation.
+* [ADD] SteamID64 Support: ID-based commands (`ulx banid`, `ulx unban`, `ulx adduserid`, `ulx removeuserid`, `ulx tempadduserid`, `ulx userallowid`, `ulx userdenyid`, `ulx unmuteid`, `ulx ungagid`, `ulx who`, and `!xban` / `!fban` / `xgui xban`) now automatically accept and convert SteamID64s.
+* [CHANGE] Improved `ulx who`: Now includes SteamIDs in the online player table, displays active temporary group expiry times, fixes a global variable leak, and safely handles missing offline player names.
+* [CHANGE] Improved `ulx luarun`: Uses `CompileString` + `pcall` instead of raw `RunString` + global `tmp_var` so syntax and runtime errors report cleanly to the calling admin's console.
+* [CHANGE] Improved `ulx help`: Redesigned console output with color-coded `MsgC` formatting (commands, arguments, chat aliases, opposites, and descriptions), alphabetically sorted categories with counts, and optional navigation/filtering via `ulx help <category>`, `ulx help <search>`, and `ulx help targets`.
+* [CHANGE] ULib `getAuthKey` Compatibility: Updated all runtime `ULib.ucl.authed` and XGUI player-key lookups (`xgui_client.lua`, `xgui_server.lua`, `user.lua`, `log.lua`, `slots.lua`, `sv_groups.lua`) to use `ULib.ucl.getAuthKey(ply)` (with automatic fallback to `ply:UniqueID()` for older ULib versions).
+* [CHANGE] Performance: Cached `data.getData()` per broadcast in `xgui.sendDataTable` (eliminating redundant per-player fetches), stopped sending autocomplete tables twice on player join, and cached `ConVar` objects in hot chat, reserved-slots, and votemap hooks.
+* [FIX] `ulx banid` & XGUI `updateBan` Immunity: Enforced the caller's group `can_target` immunity rules for both online and offline SteamIDs (`ulx.canTargetSteamID`), preventing lower-ranked staff with `ulx banid` access from banning higher-ranked or immune players.
+* [FIX] Voting Security & Reliability: Restricted filtered votes (`ulx.doVote`) so only players who were sent the vote can submit `ulx_vote` (preventing players from self-approving admin confirmation votes), shortened admin approval vote timeouts from `30000` seconds to `30` seconds, and skipped final votekick execution if the target disconnected during approval.
+* [FIX] `ulx stopvote` (and early vote completion) now immediately closes the on-screen voting HUD for all clients; fixed a typo in `voteban` approval logs and an undefined `time` variable in `votekick`.
+* [FIX] `ulx psay`: Fixed format-string injection when a private message contained `#s`/`#T`/`#P` tokens.
+* [FIX] `ulx send`: Fixed teleported players facing their old position instead of the destination player, and corrected its help text.
+* [FIX] `ulx noclip`: Now properly logs and echoes noclip toggles via `ulx.fancyLogAdmin`.
+* [FIX] `ulx ent`: Avoid nil crash when optional `params` argument is omitted.
+* [FIX] `ulx ragdoll` & `ulx maul`: Re-check player validity and active ragdoll/maul state inside delayed callbacks (`ragdollSpawnCheck`, `createRagdollAfterCleanup`, `zombieDeath`, `checkMaulDeath`).
+* [FIX] Log Colors: Fixed malformed log echo color validation (`not #pieces == 3` precedence bug) and RGB numeric range checking so bad cvar data is safely rejected.
+* [FIX] `ulx jail` & `ulx jailtp`: Jailing a player inside a vehicle now ejects them instead of deleting the vehicle, and `ulx jailtp` safely handles being invoked from server console.
 * [FIX] XGUI: Server error if internal bandata endpoint is called with missing parameters.
 * [FIX] XGUI: Optimized and removed unneccessary scroll panels, resolves panels fixed to GModBase that may block some input to other VGUI elements (Thanks, legokidlogan).
 

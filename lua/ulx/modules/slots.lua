@@ -1,15 +1,15 @@
-ulx.convar( "rslotsMode", "0", " - Sets the slots mode. See config for more information.", ULib.ACCESS_ADMIN )
-ulx.convar( "rslots", "2", " - Sets the number of reserved slots, only applicable for modes 1 and 2.", ULib.ACCESS_ADMIN )
-ulx.convar( "rslotsVisible", "1", " - Sets whether slots are visible. See config for more information.", ULib.ACCESS_ADMIN )
+local rslotsModeCvar = ulx.convar( "rslotsMode", "0", " - Sets the slots mode. See config for more information.", ULib.ACCESS_ADMIN )
+local rslotsCvar = ulx.convar( "rslots", "2", " - Sets the number of reserved slots, only applicable for modes 1 and 2.", ULib.ACCESS_ADMIN )
+local rslotsVisibleCvar = ulx.convar( "rslotsVisible", "1", " - Sets whether slots are visible. See config for more information.", ULib.ACCESS_ADMIN )
 
 local access = "ulx reservedslots" -- Access string needed for reserved slots
 ULib.ucl.registerAccess( access, ULib.ACCESS_ADMIN, "Access to reserved slots", "Other" ) -- Give admins access to reserved slots by default
 
-function calcSlots( disconnect )
-	local mode = GetConVarNumber( "ulx_rslotsMode" )
+local function calcSlots( disconnect )
+	local mode = rslotsModeCvar:GetInt()
 	if mode == 3 then return 1 end -- Only one slot on this mode
 
-	local slots = GetConVarNumber( "ulx_rslots" )
+	local slots = rslotsCvar:GetInt()
 	if mode == 2 then return slots end
 
 	if mode == 1 then
@@ -17,7 +17,8 @@ function calcSlots( disconnect )
 
 		local players = player.GetAll()
 		for _, player in ipairs( players ) do
-			if player:IsConnected() and ULib.ucl.authed[ player:UniqueID() ] and player:query( access ) then
+			local authKey = ULib.ucl.getAuthKey and ULib.ucl.getAuthKey( player ) or player:UniqueID()
+			if player:IsConnected() and ULib.ucl.authed[ authKey ] and player:query( access ) then
 				admins = admins + 1
 			end
 		end
@@ -34,7 +35,7 @@ function calcSlots( disconnect )
 end
 
 local function updateSlots( ply, disconnect )
-	local visible = ULib.toBool( GetConVarString( "ulx_rslotsVisible" ) )
+	local visible = rslotsVisibleCvar:GetBool()
 	if not visible then -- Make sure our visible slots is up to date
 		local slots = calcSlots( disconnect )
 		local max = game.MaxPlayers()
@@ -45,10 +46,10 @@ hook.Add( "PlayerDisconnected", "ulxSlotsDisconnect", function( ply ) updateSlot
 hook.Add( ulx.HOOK_ULXDONELOADING, "ULXUpdateSlots", updateSlots )
 
 local function playerAccess( ply )
-	local mode = GetConVarNumber( "ulx_rslotsMode" )
+	local mode = rslotsModeCvar:GetInt()
 	if mode == 0 then return end -- Off!
 
-	local visible = ULib.toBool( GetConVarString( "ulx_rslotsVisible" ) )
+	local visible = rslotsVisibleCvar:GetBool()
 	local slots = calcSlots()
 	local cur = #player.GetAll()
 	local max = game.MaxPlayers()

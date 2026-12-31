@@ -359,7 +359,7 @@ resetThemeBtn.DoClick = function()
 	xgui.settings.windowSize = "normal"
 	xgui.settings.customSize = nil
 	xgui.settings.bgAlpha = 248
-	xgui.theme.setPreset( "dark", true )
+	xgui.theme.setPreset( "classic", true )
 	xgui.anchor:SetSkin( "XGUI_Modern" )
 	xgui.base:SetSkin( "XGUI_Modern" )
 	if IsValid( xgui.null ) then xgui.null:SetSkin( "XGUI_Modern" ) end
@@ -709,8 +709,10 @@ local genpnl = xlib.makepanel{ parent = xgui.null, transparent = true }
 genpnl.xguiResponsive = true
 
 genpnl.pickupplayers = xlib.makecheckbox{ dock = TOP, dockmargin = { 0, 4, 0, 8 }, label = "Enable picking up players with physgun (for yourself)", convar = "cl_pickupplayers", parent = genpnl }
+genpnl.asaysound = xlib.makecheckbox{ dock = TOP, dockmargin = { 0, 0, 0, 8 }, label = "Play alert sound when receiving admin chat (@) messages", convar = "ulx_asaySound", parent = genpnl }
 function genpnl.processModules()
 	genpnl.pickupplayers:SetDisabled( not LocalPlayer():query( "ulx physgunplayer" ) )
+	genpnl.asaysound:SetDisabled( not LocalPlayer():query( "ulx seeasay" ) )
 end
 
 xgui.hookEvent( "onProcessModules", nil, genpnl.processModules, "clientGeneralProcessModules" )

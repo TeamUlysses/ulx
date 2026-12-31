@@ -373,7 +373,8 @@ function xgui.show( tabname )
 		return
 	end
 
-	if not game.SinglePlayer() and not ULib.ucl.authed[LocalPlayer():UniqueID()] then
+	local authKey = ULib.ucl.getAuthKey and ULib.ucl.getAuthKey( LocalPlayer() ) or LocalPlayer():UniqueID()
+	if not game.SinglePlayer() and not ULib.ucl.authed[authKey] then
 		local unauthedWarning = xlib.makeframe{ label = "XGUI Error", w = 310, h = 115, showclose = true, skin = xgui.settings.skin }
 		xlib.makelabel{ label = "Your ULX player has not been Authed!", x = 14, y = 42, parent = unauthedWarning }
 		xlib.makelabel{ label = "Please wait a couple seconds and try again.", x = 14, y = 60, muted = true, parent = unauthedWarning }

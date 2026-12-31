@@ -112,6 +112,7 @@ ulx logEcho 1 ; Echo mode
 ; 0 - OFF No output to any players when an admin command is used
 ; 1 - ANONYMOUS Output to players without access to see who used the command (admins by default) similar to "(Someone) slapped Bob with 0 damage"
 ; 2 - FULL Output to players similar to "Foo slapped Bob with 0 damage"
+; 3 - ADMINS ONLY Full output echoed only to connected admins (players with "ulx seeadminechoes" access) and the dedicated console
 
 ulx logEchoColors 1 ; Whether or not echoed commands in chat are colored
 ulx logEchoColorDefault "151 211 255" ; The default text color (RGB)

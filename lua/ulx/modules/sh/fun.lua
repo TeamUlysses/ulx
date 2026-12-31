@@ -454,7 +454,52 @@ blind:setOpposite( "ulx unblind", {_, _, _, true}, "!unblind" )
 ------------------------------ Jail ------------------------------
 local doJail
 local jailableArea
-function ulx.jail( calling_ply, target_plys, seconds, should_unjail )
+
+-- Parses jail durations: plain numbers remain seconds (backwards compatible),
+-- while time strings like "30s", "5m", "1h", "1m30s" convert cleanly to seconds.
+local function parseJailDuration( raw )
+	if raw == nil then return 0 end
+	if type( raw ) == "number" then
+		return math.max( 0, math.floor( raw ) )
+	end
+	local str = string.Trim( tostring( raw ) )
+	if str == "" or str == "0" then return 0 end
+	local plain = tonumber( str )
+	if plain then
+		return math.max( 0, math.floor( plain ) )
+	end
+	local total = 0
+	local matchedAny = false
+	local consumed = str:gsub( "(%d+%.?%d*)%s*([smhdwSMHDW])", function( num, unit )
+		local v = tonumber( num )
+		if not v then return "" end
+		matchedAny = true
+		unit = string.lower( unit )
+		if unit == "s" then total = total + v
+		elseif unit == "m" then total = total + v * 60
+		elseif unit == "h" then total = total + v * 3600
+		elseif unit == "d" then total = total + v * 86400
+		elseif unit == "w" then total = total + v * 604800
+		end
+		return ""
+	end )
+	if not matchedAny or string.Trim( consumed ) ~= "" then
+		return nil
+	end
+	return math.max( 0, math.floor( total ) )
+end
+
+function ulx.jail( calling_ply, target_plys, duration, should_unjail )
+	-- Backwards compatibility if called externally as ulx.jail( caller, plys, seconds, true )
+	local seconds = 0
+	if not should_unjail then
+		seconds = parseJailDuration( duration )
+		if seconds == nil then
+			ULib.tsayError( calling_ply, "Invalid duration! Use seconds (e.g. 60) or time strings (e.g. 30s, 5m, 1h).", true )
+			return
+		end
+	end
+
 	local affected_plys = {}
 	for i=1, #target_plys do
 		local v = target_plys[ i ]
@@ -477,25 +522,36 @@ function ulx.jail( calling_ply, target_plys, seconds, should_unjail )
 	end
 
 	if not should_unjail then
-		local str = "#A jailed #T"
 		if seconds > 0 then
-			str = str .. " for #i seconds"
+			ulx.fancyLogAdmin( calling_ply, "#A jailed #T for #s", affected_plys, ULib.secondsToStringTime( seconds ) )
+		else
+			ulx.fancyLogAdmin( calling_ply, "#A jailed #T", affected_plys )
 		end
-		ulx.fancyLogAdmin( calling_ply, str, affected_plys, seconds )
 	else
 		ulx.fancyLogAdmin( calling_ply, "#A unjailed #T", affected_plys )
 	end
 end
 local jail = ulx.command( CATEGORY_NAME, "ulx jail", ulx.jail, "!jail" )
 jail:addParam{ type=ULib.cmds.PlayersArg }
-jail:addParam{ type=ULib.cmds.NumArg, min=0, default=0, hint="seconds, 0 is forever", ULib.cmds.round, ULib.cmds.optional }
+jail:addParam{ type=ULib.cmds.StringArg, default="0", hint="duration (e.g. 60, 5m, 1h; 0 = forever)", ULib.cmds.optional }
 jail:addParam{ type=ULib.cmds.BoolArg, invisible=true }
 jail:defaultAccess( ULib.ACCESS_ADMIN )
 jail:help( "Jails target(s)." )
 jail:setOpposite( "ulx unjail", {_, _, _, true}, "!unjail" )
 
 ------------------------------ Jail TP ------------------------------
-function ulx.jailtp( calling_ply, target_ply, seconds )
+function ulx.jailtp( calling_ply, target_ply, duration )
+	if not calling_ply:IsValid() then
+		Msg( "You are the console, you can't jailtp since you can't see the world!\n" )
+		return
+	end
+
+	local seconds = parseJailDuration( duration )
+	if seconds == nil then
+		ULib.tsayError( calling_ply, "Invalid duration! Use seconds (e.g. 60) or time strings (e.g. 30s, 5m, 1h).", true )
+		return
+	end
+
 	local t = {}
 	t.start = calling_ply:GetPos() + Vector( 0, 0, 32 ) -- Move them up a bit so they can travel across the ground
 	t.endpos = calling_ply:GetPos() + calling_ply:EyeAngles():Forward() * 16384
@@ -530,15 +586,15 @@ function ulx.jailtp( calling_ply, target_ply, seconds )
 		doJail( target_ply, seconds )
 	end
 
-	local str = "#A teleported and jailed #T"
 	if seconds > 0 then
-		str = str .. " for #i seconds"
+		ulx.fancyLogAdmin( calling_ply, "#A teleported and jailed #T for #s", target_ply, ULib.secondsToStringTime( seconds ) )
+	else
+		ulx.fancyLogAdmin( calling_ply, "#A teleported and jailed #T", target_ply )
 	end
-	ulx.fancyLogAdmin( calling_ply, str, target_ply, seconds )
 end
 local jailtp = ulx.command( CATEGORY_NAME, "ulx jailtp", ulx.jailtp, "!jailtp" )
 jailtp:addParam{ type=ULib.cmds.PlayerArg }
-jailtp:addParam{ type=ULib.cmds.NumArg, min=0, default=0, hint="seconds, 0 is forever", ULib.cmds.round, ULib.cmds.optional }
+jailtp:addParam{ type=ULib.cmds.StringArg, default="0", hint="duration (e.g. 60, 5m, 1h; 0 = forever)", ULib.cmds.optional }
 jailtp:defaultAccess( ULib.ACCESS_ADMIN )
 jailtp:help( "Teleports, then jails target(s)." )
 
@@ -593,9 +649,7 @@ doJail = function( v, seconds )
 	end
 
 	if v:InVehicle() then
-		local vehicle = v:GetParent()
 		v:ExitVehicle()
-		vehicle:Remove()
 	end
 
 	-- Force other players to let go of this player
@@ -647,6 +701,8 @@ doJail = function( v, seconds )
 
 		ulx.clearExclusive( v )
 		ulx.setNoDie( v, false )
+		v:SetNWBool( "ulx_jailed", false )
+		v:SetNWFloat( "ulx_jail_until", 0 )
 
 		v.jail = nil
 	end
@@ -667,13 +723,77 @@ doJail = function( v, seconds )
 	v:DisallowSpawning( true )
 	v:DisallowVehicles( true )
 	v.jail = { pos=pos, unjail=unjail, key=key }
+	v:SetNWBool( "ulx_jailed", true )
 	if seconds > 0 then
 		v.jail.jail_until = CurTime() + seconds
+		v:SetNWFloat( "ulx_jail_until", v.jail.jail_until )
+	else
+		v:SetNWFloat( "ulx_jail_until", 0 )
 	end
 	ulx.setExclusive( v, "in jail" )
 	ulx.setNoDie( v, true )
 
 	timer.Create( "ULXJail", 1, 0, jailCheck )
+end
+
+if CLIENT then
+	local jailFallbackTheme = {
+		bgWindow = Color( 46, 49, 54, 240 ),
+		border = Color( 92, 98, 108, 255 ),
+		text = Color( 236, 238, 242, 255 ),
+		textMuted = Color( 168, 174, 184, 255 ),
+		warning = Color( 228, 172, 62, 255 ),
+		danger = Color( 212, 72, 72, 255 ),
+	}
+
+	hook.Add( "HUDPaint", "ULX_JailHUD", function()
+		local ply = LocalPlayer()
+		if not IsValid( ply ) or not ply:GetNWBool( "ulx_jailed", false ) then return end
+
+		local th = ( xgui and xgui.theme and xgui.theme.get ) and xgui.theme.get() or jailFallbackTheme
+		local titleFont = ( xgui and xgui.theme ) and "XGUI_BodyBold" or "DermaDefaultBold"
+		local subFont = ( xgui and xgui.theme ) and "XGUI_Small" or "DermaDefault"
+
+		local jailUntil = ply:GetNWFloat( "ulx_jail_until", 0 )
+		local subText
+		local accentCol = th.warning or jailFallbackTheme.warning
+		if jailUntil > 0 then
+			local rem = math.max( 0, math.ceil( jailUntil - CurTime() ) )
+			if rem <= 5 then accentCol = th.danger or jailFallbackTheme.danger end
+			local m = math.floor( rem / 60 )
+			local s = rem % 60
+			if m >= 60 then
+				local h = math.floor( m / 60 )
+				m = m % 60
+				subText = string.format( "Time Remaining: %dh %02dm %02ds", h, m, s )
+			elseif m > 0 then
+				subText = string.format( "Time Remaining: %dm %02ds", m, s )
+			else
+				subText = string.format( "Time Remaining: %ds", s )
+			end
+		else
+			subText = "Duration: Indefinite"
+		end
+
+		local mainText = "You are currently jailed"
+		surface.SetFont( titleFont )
+		local mw = surface.GetTextSize( mainText )
+		surface.SetFont( subFont )
+		local sw = surface.GetTextSize( subText )
+
+		local w = math.max( 230, math.max( mw, sw ) + 32 )
+		local h = 48
+		local x = math.floor( ( ScrW() - w ) * 0.5 )
+		local y = ScrH() - h - 28
+
+		draw.RoundedBox( 4, x, y, w, h, th.border )
+		draw.RoundedBox( 3, x + 1, y + 1, w - 2, h - 2, th.bgWindow )
+		surface.SetDrawColor( accentCol )
+		surface.DrawRect( x + 1, y + 1, w - 2, 2 )
+
+		draw.SimpleText( mainText, titleFont, x + w * 0.5, y + 17, th.text, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+		draw.SimpleText( subText, subFont, x + w * 0.5, y + 35, th.textMuted, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+	end )
 end
 
 local function jailDisconnectedCheck( ply )
@@ -807,7 +927,7 @@ ragdoll:setOpposite( "ulx unragdoll", {_, _, true}, "!unragdoll" )
 local function ragdollSpawnCheck( ply )
 	if ply.ragdoll then
 		timer.Simple( 0.01, function() -- Doesn't like us using it instantly
-			if not ply:IsValid() then return end -- Make sure they're still here
+			if not IsValid( ply ) or not IsValid( ply.ragdoll ) then return end -- Make sure they're still here and ragdolled
 			ply:Spectate( OBS_MODE_CHASE )
 			ply:SpectateEntity( ply.ragdoll )
 			ply:StripWeapons() -- Otherwise they can still use the weapons.
@@ -843,6 +963,7 @@ local function createRagdollAfterCleanup()
 		if ply.ragdollAfterCleanup then
 			ply.ragdollAfterCleanup = nil
 			timer.Simple( 0.1, function() -- Doesn't like us re-creating the ragdoll immediately
+				if not IsValid( ply ) or not ply:Alive() or ply.ragdoll then return end
 				ulx.ragdollPlayer( ply )
 			end)
 		end
@@ -879,7 +1000,7 @@ zombieDeath = function( ent, ply )
 		local pos = ent:GetPos()
 		local ang = ent:GetAngles()
 		ULib.queueFunctionCall( function() -- Create it next frame because 1. Old NPC won't be in way and 2. We won't overflow the server while shutting down with someone being mauled
-			if not ply:IsValid() then return end -- Player left
+			if not IsValid( ply ) or not ply.maul_npcs then return end -- Player left or maul ended
 
 			local ent2 = newZombie( pos, ang, ply )
 			table.insert( ply.maul_npcs, ent2 ) -- Don't worry about removing the old one, doesn't matter.
@@ -1004,15 +1125,15 @@ checkMaulDeath = function( ply, weapon, killer )
 			local pos = ply:GetPos()
 			local ang = ply:EyeAngles()
 			ULib.queueFunctionCall( function()
-				if not ply:IsValid() then return end -- They left
+				if not IsValid( ply ) or not ply.maul_npcs then return end -- They left or maul ended
 
 				ply:Spawn()
 				ply:SetPos( pos )
 				ply:SetEyeAngles( ang )
 				ply:SetArmor( 0 )
-				ply:SetHealth( ply.maul_lasthp )
+				ply:SetHealth( ply.maul_lasthp or ply:GetMaxHealth() )
 				timer.Simple( 0.1, function()
-					if not ply:IsValid() then return end -- They left
+					if not IsValid( ply ) or not ply.maul_npcs then return end -- They left or maul ended
 					ply:SetCollisionGroup( COLLISION_GROUP_WORLD )
 					ply:SetWalkSpeed(1)
 					ply:SetRunSpeed(1)

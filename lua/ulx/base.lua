@@ -75,16 +75,21 @@ function ulx.addKickReason( reason )
 end
 
 local function sendAutocompletes( ply )
-	if ply:query( "ulx map" ) or ply:query( "ulx votemap2" ) then -- Only send if they have access to this.
+	if not IsValid( ply ) then return end
+
+	if not ply._ulxMapAutocompletesSent and ( ply:query( "ulx map" ) or ply:query( "ulx votemap2" ) ) then -- Only send if they have access to this.
+		ply._ulxMapAutocompletesSent = true
 		ULib.clientRPC( ply, "ulx.populateClMaps", ulx.maps )
 		ULib.clientRPC( ply, "ulx.populateClGamemodes", ulx.gamemodes )
 	end
 
-	ULib.clientRPC( ply, "ulx.populateClVotemaps", ulx.votemaps )
-	ULib.clientRPC( ply, "ulx.populateKickReasons", ulx.common_kick_reasons )
+	if not ply._ulxAutocompletesSent then
+		ply._ulxAutocompletesSent = true
+		ULib.clientRPC( ply, "ulx.populateClVotemaps", ulx.votemaps )
+		ULib.clientRPC( ply, "ulx.populateKickReasons", ulx.common_kick_reasons )
+	end
 end
 hook.Add( ULib.HOOK_UCLAUTH, "sendAutoCompletes", sendAutocompletes )
-hook.Add( "PlayerInitialSpawn", "sendAutoCompletes", sendAutocompletes )
 
 -- Cvar saving
 function cvarChanged( sv_cvar, cl_cvar, ply, old_value, new_value )

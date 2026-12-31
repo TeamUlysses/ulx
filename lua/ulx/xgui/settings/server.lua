@@ -531,7 +531,7 @@ xgui.addSubModule( "ULX Ban Message", plist, nil, "server" )
 ------------------------------Echo-------------------------------
 local plist = xlib.makelistlayout{ w = 275, h = 322, parent = xgui.null }
 plist:Add( xlib.makecheckbox{ label = "Echo players vote choices", repconvar = "ulx_voteEcho", dockmargin = { 0, 0, 0, 6 } } )
-plist:Add( xlib.makecombobox{ h = 26, dockmargin = { 0, 0, 0, 6 }, repconvar = "ulx_logEcho", isNumberConvar = true, choices = { "Do not echo admin commands", "Echo admin commands anonymously", "Echo commands and identify admin" } } )
+plist:Add( xlib.makecombobox{ h = 26, dockmargin = { 0, 0, 0, 6 }, repconvar = "ulx_logEcho", isNumberConvar = true, choices = { "Do not echo admin commands", "Echo admin commands anonymously", "Echo commands and identify admin", "Echo commands to admins only" } } )
 plist:Add( xlib.makecombobox{ h = 26, dockmargin = { 0, 0, 0, 6 }, repconvar = "ulx_logSpawnsEcho", isNumberConvar = true, choices = { "Do not echo spawns", "Echo spawns to admins only", "Echo spawns to everyone" } } )
 plist:Add( xlib.makecheckbox{ label = "Enable colored event echoes", repconvar = "ulx_logEchoColors", dockmargin = { 0, 0, 0, 8 } } )
 

@@ -108,49 +108,237 @@ local function cc_ulx( ply, command, argv )
 end
 ULib.cmds.addCommand( "ulx", cc_ulx )
 
-function ulx.help( ply )
-	ULib.console( ply, "ULX Help:" )
-	ULib.console( ply, "If a command can take multiple targets, it will usually let you use the keywords '*' for target" )
-	ULib.console( ply, "all, '^' to target yourself, '@' for target your picker, '$<userid>' to target by ID (steamid," )
-	ULib.console( ply, "uniqueid, userid, ip), '#<group>' to target users in a specific group, and '%<group>' to target" )
-	ULib.console( ply, "users with access to the group (inheritance counts). IE, ulx slap #user slaps all players who are" )
-	ULib.console( ply, "in the default guest access group. Any of these keywords can be preceded by '!' to negate it." )
-	ULib.console( ply, "EG, ulx slap !^ slaps everyone but you." )
-	ULib.console( ply, "You can also separate multiple targets by commas. IE, ulx slap bob,jeff,henry.")
-	ULib.console( ply, "All commands must be preceded by \"ulx \", ie \"ulx slap\"" )
-	ULib.console( ply, "\nCommand Help:\n" )
+if SERVER then
+	util.AddNetworkString( "ulx_help_print" )
+end
 
-	for category, cmds in pairs( ulx.cmdsByCategory ) do
-		local lines = {}
-		for _, cmd in ipairs( cmds ) do
-			local tag = cmd.cmd
-			if cmd.manual then tag = cmd.access_tag end
-			if ULib.ucl.query( ply, tag ) then
-				local usage
-				if not cmd.manual then
-					usage = cmd:getUsage( ply )
-				else
-					usage = cmd.helpStr
-				end
-				table.insert( lines, string.format( "\to %s %s", cmd.cmd, usage:Trim() ) )
-			end
+local HELP_COLORS = {
+	border   = Color( 90, 108, 132 ),
+	accent   = Color( 96, 185, 255 ),
+	title    = Color( 240, 245, 255 ),
+	cat      = Color( 118, 200, 255 ),
+	cmd      = Color( 125, 211, 252 ),
+	args     = Color( 245, 205, 115 ),
+	say      = Color( 110, 231, 160 ),
+	opposite = Color( 196, 165, 255 ),
+	desc     = Color( 205, 212, 222 ),
+	muted    = Color( 148, 158, 174 ),
+	warn     = Color( 248, 180, 80 ),
+	key      = Color( 250, 210, 110 ),
+}
+
+local function printHelpPayload( payload )
+	local C = HELP_COLORS
+	local lineRule = string.rep( "=", 74 )
+	local thinRule = string.rep( "-", 74 )
+
+	MsgC( "\n", C.border, lineRule, "\n" )
+	MsgC( C.accent, "  ULX Command Reference", C.muted, "  |  ", C.title, payload.version or "", "\n" )
+	MsgC( C.border, lineRule, "\n" )
+
+	if payload.mode == "targets" then
+		MsgC( C.cat, "\n  Target Keywords ", C.muted, "(for commands that accept players)\n" )
+		MsgC( C.border, "  ", string.rep( "-", 70 ), "\n" )
+		local rows = {
+			{ "*",           "Target all players" },
+			{ "^",           "Target yourself" },
+			{ "@",           "Target the player you are looking at (picker)" },
+			{ "$<id>",       "Target by SteamID, SteamID64, UserID, or IP" },
+			{ "#<group>",    "Target players in an exact group (e.g. #user)" },
+			{ "%<group>",    "Target players with access to a group (inheritance counts)" },
+			{ "!<keyword>",  "Negate any keyword (e.g. !^ = everyone except you)" },
+			{ "a,b,c",       "Separate multiple targets with commas (e.g. bob,jeff)" },
+		}
+		for _, r in ipairs( rows ) do
+			MsgC( "    ", C.key, string.format( "%-14s", r[1] ), C.desc, r[2], "\n" )
 		end
+		MsgC( C.muted, "\n  Tip: All console commands start with ", C.cmd, "ulx ", C.muted, "(e.g. ", C.cmd, "ulx slap !^ 10", C.muted, ")\n" )
+		MsgC( C.border, lineRule, "\n\n" )
+		return
+	end
 
-		if #lines > 0 then
-			table.sort( lines )
-			ULib.console( ply, "\nCategory: " .. category )
-			for _, line in ipairs( lines ) do
-				ULib.console( ply, line )
+	if payload.filter and payload.filter ~= "" then
+		MsgC( C.muted, "  Filter: ", C.args, payload.filter, C.muted, "  (", tostring( payload.totalCmds or 0 ), " matching command(s))\n" )
+	else
+		MsgC( C.muted, "  Tip: ", C.cmd, "ulx help <category|search>", C.muted, " to filter  |  ", C.cmd, "ulx help targets", C.muted, " for target keywords\n" )
+	end
+
+	if payload.categoriesSummary and #payload.categoriesSummary > 0 then
+		MsgC( C.muted, "  Categories: " )
+		for i, info in ipairs( payload.categoriesSummary ) do
+			if i > 1 then MsgC( C.border, " | " ) end
+			MsgC( C.cat, info.name, C.muted, " (" .. info.count .. ")" )
+		end
+		MsgC( "\n" )
+	end
+
+	if not payload.sections or #payload.sections == 0 then
+		MsgC( "\n", C.warn, "  No accessible commands matched \"", tostring( payload.filter or "" ), "\".\n" )
+		MsgC( C.muted, "  Try ", C.cmd, "ulx help", C.muted, " to list all categories or ", C.cmd, "ulx help targets", C.muted, " for targeting help.\n" )
+		MsgC( C.border, lineRule, "\n\n" )
+		return
+	end
+
+	for _, sec in ipairs( payload.sections ) do
+		local titleText = "  [ " .. sec.name .. " (" .. #sec.cmds .. ") ] "
+		local dashCount = math.max( 4, 74 - #titleText )
+		MsgC( "\n", C.cat, titleText, C.border, string.rep( "-", dashCount ), "\n" )
+
+		for _, entry in ipairs( sec.cmds ) do
+			MsgC( "    ", C.cmd, entry.cmd )
+			if entry.args and entry.args ~= "" then
+				MsgC( " ", C.args, entry.args )
 			end
-			ULib.console( ply, "" ) -- New line
+			if entry.say and entry.say ~= "" then
+				MsgC( "  ", C.say, "[", entry.say, "]" )
+			end
+			if entry.opposite and entry.opposite ~= "" then
+				MsgC( "  ", C.opposite, "(opposite: ", entry.opposite, ")" )
+			end
+			MsgC( "\n" )
+			if entry.desc and entry.desc ~= "" then
+				MsgC( "      ", C.desc, entry.desc, "\n" )
+			end
 		end
 	end
 
+	MsgC( "\n", C.border, thinRule, "\n" )
+	MsgC( C.muted, "  Showing ", C.title, tostring( payload.totalCmds or 0 ), C.muted, " command(s). Use ", C.cmd, "ulx help targets", C.muted, " for targeting syntax.\n" )
+	MsgC( C.border, lineRule, "\n\n" )
+end
 
-	ULib.console( ply, "\n-End of help\nULX version: " .. ULib.pluginVersionStr( "ULX" ) .. "\n" )
+if CLIENT then
+	net.Receive( "ulx_help_print", function()
+		local len = net.ReadUInt( 32 )
+		local compressed = net.ReadData( len )
+		local raw = util.Decompress( compressed )
+		if not raw then return end
+		local payload = util.JSONToTable( raw )
+		if istable( payload ) then
+			printHelpPayload( payload )
+		end
+	end )
+end
+
+function ulx.help( ply, filter )
+	filter = string.Trim( tostring( filter or "" ) )
+	local filterLower = string.lower( filter )
+	local versionStr = "ULX " .. ULib.pluginVersionStr( "ULX" ) .. "  |  ULib " .. ULib.pluginVersionStr( "ULib" )
+
+	local payload = {
+		version = versionStr,
+		filter = filter,
+		mode = "list",
+		categoriesSummary = {},
+		sections = {},
+		totalCmds = 0,
+	}
+
+	if filterLower == "targets" or filterLower == "target" or filterLower == "keywords" then
+		payload.mode = "targets"
+	else
+		local catNames = {}
+		for category, _ in pairs( ulx.cmdsByCategory ) do
+			table.insert( catNames, category )
+		end
+		table.sort( catNames, function( a, b ) return string.lower( a ) < string.lower( b ) end )
+
+		local exactCatMatch = nil
+		if filterLower ~= "" then
+			for _, cat in ipairs( catNames ) do
+				if string.lower( cat ) == filterLower then
+					exactCatMatch = cat
+					break
+				end
+			end
+		end
+
+		for _, category in ipairs( catNames ) do
+			local cmds = ulx.cmdsByCategory[ category ]
+			local accessibleAll = {}
+			local matched = {}
+
+			for _, cmd in ipairs( cmds ) do
+				local tag = cmd.manual and cmd.access_tag or cmd.cmd
+				if ULib.ucl.query( ply, tag ) then
+					local argsStr, descStr, sayStr, oppStr = "", "", "", ""
+					if cmd.manual then
+						local raw = tostring( cmd.helpStr or "" )
+						local a, d = raw:match( "^(.-)%s+%-%s+(.+)$" )
+						if a and d then
+							argsStr = a:Trim()
+							descStr = d:Trim()
+						else
+							descStr = raw:Trim()
+						end
+					else
+						argsStr = ( cmd:superClass().getUsage( cmd, ply ) or "" ):Trim()
+						descStr = ( cmd.helpStr or "" ):Trim()
+						if type( cmd.say_cmd ) == "table" and #cmd.say_cmd > 0 then
+							sayStr = table.concat( cmd.say_cmd, ", " )
+						end
+						if cmd.opposite and cmd.opposite ~= "" then
+							oppStr = cmd.opposite
+						end
+					end
+
+					local entry = {
+						cmd = cmd.cmd,
+						args = argsStr,
+						desc = descStr,
+						say = sayStr,
+						opposite = oppStr,
+					}
+					table.insert( accessibleAll, entry )
+
+					local include = false
+					if filterLower == "" then
+						include = true
+					elseif exactCatMatch then
+						include = ( category == exactCatMatch )
+					else
+						local hay = string.lower( category .. " " .. entry.cmd .. " " .. entry.args .. " " .. entry.desc .. " " .. entry.say .. " " .. entry.opposite )
+						if string.find( hay, filterLower, 1, true ) then
+							include = true
+						end
+					end
+
+					if include then
+						table.insert( matched, entry )
+					end
+				end
+			end
+
+			if #accessibleAll > 0 then
+				table.insert( payload.categoriesSummary, { name = category, count = #accessibleAll } )
+			end
+
+			if #matched > 0 then
+				table.sort( matched, function( a, b ) return string.lower( a.cmd ) < string.lower( b.cmd ) end )
+				table.insert( payload.sections, { name = category, cmds = matched } )
+				payload.totalCmds = payload.totalCmds + #matched
+			end
+		end
+	end
+
+	if SERVER and IsValid( ply ) then
+		local json = util.TableToJSON( payload )
+		local compressed = util.Compress( json )
+		if compressed and #compressed < 60000 then
+			net.Start( "ulx_help_print" )
+				net.WriteUInt( #compressed, 32 )
+				net.WriteData( compressed, #compressed )
+			net.Send( ply )
+			return
+		end
+	end
+
+	-- Dedicated server console (or fallback) prints directly with MsgC
+	printHelpPayload( payload )
 end
 local help = ulx.command( "Utility", "ulx help", ulx.help )
-help:help( "Shows this help." )
+help:addParam{ type=ULib.cmds.StringArg, hint="category, search, or 'targets'", ULib.cmds.optional, ULib.cmds.takeRestOfLine }
+help:help( "Shows colorized command help. Optionally filter by category, keyword, or 'targets'." )
 help:defaultAccess( ULib.ACCESS_ALL )
 
 function ulx.dumpTable( t, indent, done )

@@ -256,7 +256,7 @@ function ulx.send( calling_ply, target_from, target_to )
 		target_from:ExitVehicle()
 	end
 
-	local newang = (target_from:GetPos() - newpos):Angle()
+	local newang = (target_to:GetPos() - newpos):Angle()
 
 	target_from:SetPos( newpos )
 	target_from:SetEyeAngles( newang )
@@ -268,7 +268,7 @@ local send = ulx.command( CATEGORY_NAME, "ulx send", ulx.send, "!send" )
 send:addParam{ type=ULib.cmds.PlayerArg, target="!^" }
 send:addParam{ type=ULib.cmds.PlayerArg, target="!^" }
 send:defaultAccess( ULib.ACCESS_ADMIN )
-send:help( "Goto target." )
+send:help( "Sends target to another target." )
 
 function ulx.teleport( calling_ply, target_ply )
 	if not calling_ply:IsValid() then

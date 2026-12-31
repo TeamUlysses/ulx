@@ -610,9 +610,46 @@ function xbans.populateBans()
 end
 xbans.populateBans() --For autorefresh
 
+local function findConnectedBySteamID( raw )
+	raw = string.Trim( tostring( raw or "" ) )
+	if raw == "" then return nil, false end
+
+	local sid32 = nil
+	local upper = raw:upper()
+	if ULib.isValidSteamID( upper ) then
+		sid32 = upper
+	elseif raw:match( "^7656119%d%d%d%d%d%d%d%d%d%d$" ) and util.SteamIDFrom64 then
+		local converted = util.SteamIDFrom64( raw )
+		if converted and converted ~= "STEAM_0:0:0" then
+			sid32 = converted:upper()
+		end
+	end
+
+	if not sid32 then
+		return nil, false
+	end
+
+	for _, p in ipairs( player.GetAll() ) do
+		if IsValid( p ) and ( p:SteamID() == sid32 or p:SteamID64() == raw ) then
+			return p, true
+		end
+	end
+	return nil, true
+end
+
 function xbans.xban( ply, cmd, args, dofreeze )
 	if args[1] and args[1] ~= "" then
-		local target = ULib.getUser( args[1] )
+		local target, wasSteamID = findConnectedBySteamID( args[1] )
+		if wasSteamID then
+			if target then
+				xgui.ShowBanWindow( target, target:SteamID(), dofreeze )
+			else
+				xgui.ShowBanWindow()
+			end
+			return
+		end
+
+		target = ULib.getUser( args[1] )
 		if target then
 			xgui.ShowBanWindow( target, target:SteamID(), dofreeze )
 		end

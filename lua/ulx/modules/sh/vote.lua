@@ -7,6 +7,8 @@ if SERVER then ulx.convar( "voteEcho", "0", _, ULib.ACCESS_SUPERADMIN ) end -- E
 
 if SERVER then
 	util.AddNetworkString( "ulx_vote" )
+	util.AddNetworkString( "ulx_vote_cancel" )
+	util.AddNetworkString( "ulx_vote_results" )
 end
 -- First, our helper function to make voting so much easier!
 function ulx.doVote( title, options, callback, timeout, filter, noecho, ... )
@@ -22,14 +24,19 @@ function ulx.doVote( title, options, callback, timeout, filter, noecho, ... )
 	end
 
 	local voters = 0
+	local allowedVoters = nil
 	local rp = RecipientFilter()
 	if not filter then
 		rp:AddAllPlayers()
 		voters = #player.GetAll()
 	else
+		allowedVoters = {}
 		for _, ply in ipairs( filter ) do
-			rp:AddPlayer( ply )
-			voters = voters + 1
+			if IsValid( ply ) and not allowedVoters[ ply ] then
+				rp:AddPlayer( ply )
+				allowedVoters[ ply ] = true
+				voters = voters + 1
+			end
 		end
 	end
 	
@@ -41,7 +48,7 @@ function ulx.doVote( title, options, callback, timeout, filter, noecho, ... )
 	net.Send(rp)
 	
 
-	ulx.voteInProgress = { callback=callback, options=options, title=title, results={}, voters=voters, votes=0, noecho=noecho, args={...} }
+	ulx.voteInProgress = { callback=callback, options=options, title=title, results={}, voters=voters, allowedVoters=allowedVoters, votes=0, noecho=noecho, args={...} }
 
 	timer.Create( "ULXVoteTimeout", timeout, 1, ulx.voteDone )
 
@@ -51,6 +58,11 @@ end
 function ulx.voteCallback( ply, command, argv )
 	if not ulx.voteInProgress then
 		ULib.tsayError( ply, "There is not a vote in progress" )
+		return
+	end
+
+	if ulx.voteInProgress.allowedVoters and not ulx.voteInProgress.allowedVoters[ ply ] then
+		ULib.tsayError( ply, "You are not allowed to participate in this vote." )
 		return
 	end
 
@@ -92,10 +104,54 @@ function ulx.voteDone( cancelled )
 		ply.ulxVoted = nil
 	end
 
+	net.Start( "ulx_vote_cancel" )
+	net.Broadcast()
+
 	local vip = ulx.voteInProgress
 	ulx.voteInProgress = nil
 	timer.Remove( "ULXVoteTimeout" )
-	if not cancelled then
+
+	if not cancelled and vip and not vip.noecho then
+		local entries = {}
+		for i = 1, 10 do
+			local opt = vip.options[ i ]
+			if opt and opt ~= "" then
+				table.insert( entries, {
+					text = tostring( opt ),
+					votes = tonumber( vip.results[ i ] ) or 0,
+					origIdx = i,
+				} )
+			end
+		end
+		table.sort( entries, function( a, b )
+			if a.votes ~= b.votes then
+				return a.votes > b.votes
+			end
+			return a.origIdx < b.origIdx
+		end )
+
+		local totalCast = tonumber( vip.votes ) or 0
+		net.Start( "ulx_vote_results" )
+			net.WriteString( tostring( vip.title or "Vote Results" ) )
+			net.WriteUInt( math.max( 0, totalCast ), 16 )
+			net.WriteUInt( 8, 8 ) -- Display duration in seconds
+			net.WriteUInt( #entries, 8 )
+			for _, e in ipairs( entries ) do
+				net.WriteString( e.text )
+				net.WriteUInt( math.max( 0, e.votes ), 16 )
+			end
+		if vip.allowedVoters then
+			local rp = RecipientFilter()
+			for ply, _ in pairs( vip.allowedVoters ) do
+				if IsValid( ply ) then rp:AddPlayer( ply ) end
+			end
+			net.Send( rp )
+		else
+			net.Broadcast()
+		end
+	end
+
+	if not cancelled and vip then
 		ULib.pcallError( vip.callback, vip, unpack( vip.args, 1, 10 ) ) -- Unpack is explicit in length to avoid odd LuaJIT quirk.
 	end
 end
@@ -198,7 +254,7 @@ local function voteMapDone( t, argv, ply )
 	elseif ply:IsValid() then
 		str = "Vote results: Option '" .. t.options[ winner ] .. "' won, changemap pending approval. (" .. winnernum .. "/" .. t.voters .. ")"
 
-		ulx.doVote( "Accept result and changemap to " .. changeTo .. "?", { "Yes", "No" }, voteMapDone2, 30000, { ply }, true, changeTo, ply )
+		ulx.doVote( "Accept result and changemap to " .. changeTo .. "?", { "Yes", "No" }, voteMapDone2, 30, { ply }, true, changeTo, ply )
 	else -- It's the server console, let's roll with it
 		str = "Vote results: Option '" .. t.options[ winner ] .. "' won. (" .. winnernum .. "/" .. t.voters .. ")"
 		ULib.tsay( _, str )
@@ -245,6 +301,14 @@ if SERVER then ulx.convar( "votemap2Minvotes", "3", _, ULib.ACCESS_ADMIN ) end -
 
 
 local function voteKickDone2( t, target, time, ply, reason )
+	if not IsValid( target ) then
+		local str = "Vote results: User voted to be kicked, but has already left."
+		ULib.tsay( _, str )
+		ulx.logString( str )
+		if game.IsDedicated() then Msg( str .. "\n" ) end
+		return
+	end
+
 	local shouldKick = false
 
 	if t.results[ 1 ] and t.results[ 1 ] > 0 then
@@ -284,7 +348,7 @@ local function voteKickDone( t, target, time, ply, reason )
 			str = "Vote results: User voted to be kicked, but has already left."
 		elseif ply:IsValid() then
 			str = "Vote results: User will now be kicked, pending approval. (" .. winnernum .. "/" .. t.voters .. ")"
-			ulx.doVote( "Accept result and kick " .. target:Nick() .. "?", { "Yes", "No" }, voteKickDone2, 30000, { ply }, true, target, time, ply, reason )
+			ulx.doVote( "Accept result and kick " .. target:Nick() .. "?", { "Yes", "No" }, voteKickDone2, 30, { ply }, true, target, time, ply, reason )
 		else -- Vote from server console, roll with it
 			str = "Vote results: User will now be kicked. (" .. winnernum .. "/" .. t.voters .. ")"
 			ULib.kick( target, "Vote kick successful." )
@@ -312,7 +376,7 @@ function ulx.votekick( calling_ply, target_ply, reason )
 		msg = msg .. " (" .. reason .. ")"
 	end
 
-	ulx.doVote( msg, { "Yes", "No" }, voteKickDone, _, _, _, target_ply, time, calling_ply, reason )
+	ulx.doVote( msg, { "Yes", "No" }, voteKickDone, _, _, _, target_ply, nil, calling_ply, reason )
 	if reason and reason ~= "" then
 		ulx.fancyLogAdmin( calling_ply, "#A started a votekick against #T (#s)", target_ply, reason )
 	else
@@ -333,7 +397,7 @@ local function voteBanDone2( t, nick, steamid, time, ply, reason )
 	local shouldBan = false
 
 	if t.results[ 1 ] and t.results[ 1 ] > 0 then
-		ulx.fancyLogAdmin( ply, "#A approved the voteban against #s (#s minutes) (#s))", nick, time, reason or "" )
+		ulx.fancyLogAdmin( ply, "#A approved the voteban against #s (#s minutes) (#s)", nick, time, reason or "" )
 		shouldBan = true
 	else
 		ulx.fancyLogAdmin( ply, "#A denied the voteban against #s", nick )
@@ -364,7 +428,7 @@ local function voteBanDone( t, nick, steamid, time, ply, reason )
 		reason = ("[ULX Voteban] " .. (reason or "")):Trim()
 		if ply:IsValid() then
 			str = "Vote results: User will now be banned, pending approval. (" .. winnernum .. "/" .. t.voters .. ")"
-			ulx.doVote( "Accept result and ban " .. nick .. "?", { "Yes", "No" }, voteBanDone2, 30000, { ply }, true, nick, steamid, time, ply, reason )
+			ulx.doVote( "Accept result and ban " .. nick .. "?", { "Yes", "No" }, voteBanDone2, 30, { ply }, true, nick, steamid, time, ply, reason )
 		else -- Vote from server console, roll with it
 			str = "Vote results: User will now be banned. (" .. winnernum .. "/" .. t.voters .. ")"
 			ULib.addBan( steamid, time, reason, nick, ply )

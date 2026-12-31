@@ -1,14 +1,31 @@
 -- This module holds any type of chatting functions
 CATEGORY_NAME = "Chat"
 
------------------------------- Psay ------------------------------
+local function normalizeSteamID( id )
+	if not id then return "" end
+	id = string.Trim( tostring( id ) )
+	if id:match( "^7656119%d%d%d%d%d%d%d%d%d%d$" ) and util.SteamIDFrom64 then
+		local converted = util.SteamIDFrom64( id )
+		if converted and converted ~= "STEAM_0:0:0" then
+			return converted:upper()
+		end
+	end
+	return id:upper()
+end
+
+------------------------------ Psay & Reply ------------------------------
 function ulx.psay( calling_ply, target_ply, message )
-	if calling_ply:GetNWBool( "ulx_muted", false ) then
+	if calling_ply:IsValid() and calling_ply:GetNWBool( "ulx_muted", false ) then
 		ULib.tsayError( calling_ply, "You are muted, and therefore cannot speak! Use asay for admin chat if urgent.", true )
 		return
 	end
 
-	ulx.fancyLog( { target_ply, calling_ply }, "#P to #P: " .. message, calling_ply, target_ply )
+	if calling_ply:IsValid() and target_ply:IsValid() then
+		target_ply.ulx_lastPM = calling_ply
+		calling_ply.ulx_lastPM = target_ply
+	end
+
+	ulx.fancyLog( { target_ply, calling_ply }, "#P to #P: #s", calling_ply, target_ply, message )
 end
 local psay = ulx.command( CATEGORY_NAME, "ulx psay", ulx.psay, "!p", true )
 psay:addParam{ type=ULib.cmds.PlayerArg, target="!^", ULib.cmds.ignoreCanTarget }
@@ -16,9 +33,43 @@ psay:addParam{ type=ULib.cmds.StringArg, hint="message", ULib.cmds.takeRestOfLin
 psay:defaultAccess( ULib.ACCESS_ALL )
 psay:help( "Send a private message to target." )
 
+function ulx.reply( calling_ply, message )
+	if not calling_ply:IsValid() then
+		Msg( "Console cannot use ulx reply.\n" )
+		return
+	end
+	if calling_ply:GetNWBool( "ulx_muted", false ) then
+		ULib.tsayError( calling_ply, "You are muted, and therefore cannot speak! Use asay for admin chat if urgent.", true )
+		return
+	end
+
+	local target_ply = calling_ply.ulx_lastPM
+	if not IsValid( target_ply ) then
+		ULib.tsayError( calling_ply, "No one has sent you a private message to reply to.", true )
+		return
+	end
+
+	target_ply.ulx_lastPM = calling_ply
+	calling_ply.ulx_lastPM = target_ply
+	ulx.fancyLog( { target_ply, calling_ply }, "#P to #P: #s", calling_ply, target_ply, message )
+end
+local reply = ulx.command( CATEGORY_NAME, "ulx reply", ulx.reply, "!r", true )
+reply:addParam{ type=ULib.cmds.StringArg, hint="message", ULib.cmds.takeRestOfLine }
+reply:defaultAccess( ULib.ACCESS_ALL )
+reply:help( "Reply to the last player who sent you a private message." )
+
 ------------------------------ Asay ------------------------------
 local seeasayAccess = "ulx seeasay"
 if SERVER then ULib.ucl.registerAccess( seeasayAccess, ULib.ACCESS_OPERATOR, "Ability to see 'ulx asay'", "Other" ) end -- Give operators access to see asays echoes by default
+
+if CLIENT then
+	local asaySoundCvar = CreateClientConVar( "ulx_asaySound", "1", true, false, "Play an alert sound when receiving admin chat (@) messages." )
+	function ulx.playAsaySound()
+		if asaySoundCvar:GetBool() then
+			surface.PlaySound( "buttons/blip1.wav" )
+		end
+	end
+end
 
 function ulx.asay( calling_ply, message )
 	local format
@@ -39,17 +90,29 @@ function ulx.asay( calling_ply, message )
 	end
 
 	ulx.fancyLog( players, format, calling_ply, message )
+
+	for _, v in ipairs( players ) do
+		if IsValid( v ) and v ~= calling_ply then
+			ULib.clientRPC( v, "ulx.playAsaySound" )
+		end
+	end
 end
 local asay = ulx.command( CATEGORY_NAME, "ulx asay", ulx.asay, "@", true, true )
 asay:addParam{ type=ULib.cmds.StringArg, hint="message", ULib.cmds.takeRestOfLine }
 asay:defaultAccess( ULib.ACCESS_ALL )
 asay:help( "Send a message to currently connected admins." )
 
+local logChatCvar
+local function isLogChatEnabled()
+	if not logChatCvar then logChatCvar = GetConVar( "ulx_logChat" ) end
+	return logChatCvar and logChatCvar:GetBool() or false
+end
+
 ------------------------------ Tsay ------------------------------
 function ulx.tsay( calling_ply, message )
 	ULib.tsay( _, message )
 
-	if ULib.toBool( GetConVarNumber( "ulx_logChat" ) ) then
+	if isLogChatEnabled() then
 		ulx.logString( string.format( "(tsay from %s) %s", calling_ply:IsValid() and calling_ply:Nick() or "Console", message ) )
 	end
 end
@@ -62,7 +125,7 @@ tsay:help( "Send a message to everyone in the chat box." )
 function ulx.csay( calling_ply, message )
 	ULib.csay( _, message )
 
-	if ULib.toBool( GetConVarNumber( "ulx_logChat" ) ) then
+	if isLogChatEnabled() then
 		ulx.logString( string.format( "(csay from %s) %s", calling_ply:IsValid() and calling_ply:Nick() or "Console", message ) )
 	end
 end
@@ -475,7 +538,7 @@ mute:help( "Mutes target(s) so they are unable to chat (supports optional durati
 mute:setOpposite( "ulx unmute", {_, _, _, true}, "!unmute" )
 
 function ulx.unmuteid( calling_ply, steamid )
-	steamid = steamid:upper()
+	steamid = normalizeSteamID( steamid )
 	if not ULib.isValidSteamID( steamid ) then
 		ULib.tsayError( calling_ply, "Invalid SteamID.", true )
 		return
@@ -557,7 +620,7 @@ gag:help( "Gags target(s), disabling their microphone (supports optional duratio
 gag:setOpposite( "ulx ungag", {_, _, _, true}, "!ungag" )
 
 function ulx.ungagid( calling_ply, steamid )
-	steamid = steamid:upper()
+	steamid = normalizeSteamID( steamid )
 	if not ULib.isValidSteamID( steamid ) then
 		ULib.tsayError( calling_ply, "Invalid SteamID.", true )
 		return
@@ -618,8 +681,11 @@ if SERVER then
 	end
 	hook.Add( "PlayerSay", "ulxPlayerSay", playerSay, HOOK_LOW )
 
+	local meChatCvar = ulx.convar( "meChatEnabled", "1", "Allow players to use '/me' in chat. 0 = Disabled, 1 = Sandbox only (Default), 2 = Enabled", ULib.ACCESS_ADMIN )
+	local welcomeMsgCvar = ulx.convar( "welcomemessage", "", "<msg> - This is shown to players on join.", ULib.ACCESS_ADMIN )
+
 	local function meCheck( ply, strText, bTeam )
-		local meChatEnabled = GetConVarNumber( "ulx_meChatEnabled" )
+		local meChatEnabled = meChatCvar:GetInt()
 
 		if ply.gimp or meChatEnabled == 0 or (meChatEnabled ~= 2 and GAMEMODE.Name ~= "Sandbox") then return end -- Don't mess
 
@@ -639,7 +705,7 @@ if SERVER then
 			if game.IsDedicated() then
 				Msg( strText .. "\n" ) -- Log to console
 			end
-			if ULib.toBool( GetConVarNumber( "ulx_logChat" ) ) then
+			if isLogChatEnabled() then
 				ulx.logString( strText )
 			end
 
@@ -648,20 +714,16 @@ if SERVER then
 
 	end
 	hook.Add( "PlayerSay", "ULXMeCheck", meCheck, HOOK_LOW ) -- Extremely low priority
-end
 
-local function showWelcome( ply )
-	local message = GetConVarString( "ulx_welcomemessage" )
-	if not message or message == "" then return end
+	local function showWelcome( ply )
+		local message = welcomeMsgCvar:GetString()
+		if not message or message == "" then return end
 
-	message = string.gsub( message, "%%curmap%%", game.GetMap() )
-	message = string.gsub( message, "%%host%%", GetConVarString( "hostname" ) )
-	message = string.gsub( message, "%%ulx_version%%", ULib.pluginVersionStr( "ULX" ) )
+		message = string.gsub( message, "%%curmap%%", game.GetMap() )
+		message = string.gsub( message, "%%host%%", GetConVarString( "hostname" ) )
+		message = string.gsub( message, "%%ulx_version%%", ULib.pluginVersionStr( "ULX" ) )
 
-	ply:ChatPrint( message ) -- We're not using tsay because ULib might not be loaded yet. (client side)
-end
-hook.Add( "PlayerInitialSpawn", "ULXWelcome", showWelcome )
-if SERVER then
-	ulx.convar( "meChatEnabled", "1", "Allow players to use '/me' in chat. 0 = Disabled, 1 = Sandbox only (Default), 2 = Enabled", ULib.ACCESS_ADMIN )
-	ulx.convar( "welcomemessage", "", "<msg> - This is shown to players on join.", ULib.ACCESS_ADMIN )
+		ply:ChatPrint( message ) -- We're not using tsay because ULib might not be loaded yet. (client side)
+	end
+	hook.Add( "PlayerInitialSpawn", "ULXWelcome", showWelcome )
 end

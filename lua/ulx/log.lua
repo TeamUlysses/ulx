@@ -1,4 +1,4 @@
-local logEcho                   = ulx.convar( "logEcho", "2", "Echo mode 0-Off 1-Anonymous 2-Full", ULib.ACCESS_SUPERADMIN )
+local logEcho                   = ulx.convar( "logEcho", "2", "Echo mode 0-Off 1-Anonymous 2-Full 3-Admins Only", ULib.ACCESS_SUPERADMIN )
 local logEchoColors             = ulx.convar( "logEchoColors", "1", "Whether or not echoed commands in chat are colored", ULib.ACCESS_SUPERADMIN )
 local logEchoColorDefault       = ulx.convar( "logEchoColorDefault", "151 211 255", "The default text color (RGB)", ULib.ACCESS_SUPERADMIN )
 local logEchoColorConsole       = ulx.convar( "logEchoColorConsole", "0 0 0", "The color that Console gets when using actions", ULib.ACCESS_SUPERADMIN )
@@ -20,6 +20,9 @@ ULib.ucl.registerAccess( hiddenechoAccess, ULib.ACCESS_SUPERADMIN, "Ability to s
 
 local seeanonymousechoAccess = "ulx seeanonymousechoes"
 ULib.ucl.registerAccess( seeanonymousechoAccess, ULib.ACCESS_ADMIN, "Ability to see who uses a command even with ulx logEcho set to 1", "Other" )
+
+local adminechoAccess = "ulx seeadminechoes"
+ULib.ucl.registerAccess( adminechoAccess, ULib.ACCESS_ADMIN, "Ability to see command echoes when ulx logEcho is set to 3 (admins only)", "Other" )
 
 local spawnechoAccess = "ulx spawnecho"
 ULib.ucl.registerAccess( spawnechoAccess, ULib.ACCESS_ADMIN, "Ability to see spawn echoes and steamids from joined players in console", "Other" ) -- Give admins access to see spawn echoes by default
@@ -164,7 +167,8 @@ end
 local function echoToAdmins( txt )
 	local players = player.GetAll()
 	for _, ply in ipairs( players ) do
-		if ULib.ucl.authed[ ply:UniqueID() ] and ULib.ucl.query( ply, spawnechoAccess ) then
+		local authKey = ULib.ucl.getAuthKey and ULib.ucl.getAuthKey( ply ) or ply:UniqueID()
+	if ULib.ucl.authed[ authKey ] and ULib.ucl.query( ply, spawnechoAccess ) then
 			ULib.console( ply, txt )
 		end
 	end
@@ -316,16 +320,22 @@ local function updateColors()
 	local cvars = { logEchoColorDefault, logEchoColorConsole, logEchoColorSelf, logEchoColorEveryone, logEchoColorPlayer, logEchoColorMisc }
 	for i=1, #cvars do
 		local cvar = cvars[ i ]
-		local pieces = ULib.explode( "%s+", cvar:GetString() )
-		if not #pieces == 3 then Msg( "Warning: Tried to set ulx log color cvar with bad data\n" ) return end
-		local color = Color( tonumber( pieces[ 1 ] ), tonumber( pieces[ 2 ] ), tonumber( pieces[ 3 ] ) )
+		local pieces = ULib.explode( "%s+", cvar:GetString():Trim() )
+		local r = tonumber( pieces[ 1 ] )
+		local g = tonumber( pieces[ 2 ] )
+		local b = tonumber( pieces[ 3 ] )
+		if #pieces ~= 3 or not r or not g or not b or r < 0 or r > 255 or g < 0 or g > 255 or b < 0 or b > 255 then
+			Msg( "Warning: Tried to set ulx log color cvar (" .. cvar:GetName() .. ") with bad data\n" )
+		else
+			local color = Color( r, g, b )
 
-		if cvar == logEchoColorDefault then default_color = color
-		elseif cvar == logEchoColorConsole then console_color = color
-		elseif cvar == logEchoColorSelf then self_color = color
-		elseif cvar == logEchoColorEveryone then everyone_color = color
-		elseif cvar == logEchoColorPlayer then player_color = color
-		elseif cvar == logEchoColorMisc then misc_color = color
+			if cvar == logEchoColorDefault then default_color = color
+			elseif cvar == logEchoColorConsole then console_color = color
+			elseif cvar == logEchoColorSelf then self_color = color
+			elseif cvar == logEchoColorEveryone then everyone_color = color
+			elseif cvar == logEchoColorPlayer then player_color = color
+			elseif cvar == logEchoColorMisc then misc_color = color
+			end
 		end
 	end
 end
@@ -412,8 +422,10 @@ end
 function ulx.fancyLogAdmin( calling_ply, format, ... )
 	local use_self_suffix = false
 	local hide_echo = false
+	local custom_players = false
+	local echoMode = logEcho:GetInt()
 	local players = {}
-	if logEcho:GetInt() ~= 0 then
+	if echoMode ~= 0 then
 		players = player.GetAll()
 	end
 	local arg_pos = 1
@@ -426,6 +438,7 @@ function ulx.fancyLogAdmin( calling_ply, format, ... )
 
 	if type( format ) == "table" then
 		players = format
+		custom_players = true
 		format = args[ 1 ]
 		arg_pos = arg_pos + 1
 	end
@@ -433,6 +446,12 @@ function ulx.fancyLogAdmin( calling_ply, format, ... )
 	if hide_echo then
 		for i=#players, 1, -1 do
 			if not ULib.ucl.query( players[ i ], hiddenechoAccess ) and players[ i ] ~= calling_ply then
+				table.remove( players, i )
+			end
+		end
+	elseif not custom_players and echoMode == 3 then
+		for i=#players, 1, -1 do
+			if not ULib.ucl.query( players[ i ], adminechoAccess ) and players[ i ] ~= calling_ply then
 				table.remove( players, i )
 			end
 		end
