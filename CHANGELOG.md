@@ -1,9 +1,26 @@
 # ULX Changelog
 
 ## Upcoming - *(00/00/00)*
+* [ADD] Temporary Usergroups (SQLite): Added `ulx tempadduser` (`!tempadduser`) and `ulx tempadduserid` commands backed by SQLite (`ulx_tempgroups`), automatically returning users to their previous group on expiration, clearing temporary expiry if their group is changed manually, and resetting the timer when reapplied. Integrated a dedicated **Temp Groups** management view into XGUI's Groups tab to search, add, edit duration/group, make permanent, or revert temporary users live.
+* [ADD] Anti-LTAP: Server now tracks up to 30 recently disconnected players; added `ulx recent` (`!recent`) command and a "Recently Disconnected" submenu inside XGUI Bans > Ban... to pre-fill Name & SteamID for offline bans.
+* [ADD] Timed & Persistent Mute/Gag: `ulx mute` and `ulx gag` now accept an optional duration (e.g. `!mute Bob 10m`, `!gag Bob 1h`), automatically expire on timer, and persist across reconnects and server restarts (`data/ulx/mutes.txt`, `data/ulx/gags.txt`). Added `ulx unmuteid` and `ulx ungagid` commands plus live **Active Mutes** and **Active Gags** management sub-tabs inside XGUI's Bans tab.
+* [CHANGE] Improved `ulx cloak`: Now hides held/switched/equipped weapons, disables player shadows, silences footsteps, and cleanly restores state on uncloak/respawn.
+* [CHANGE] Improved `ulx spectate`: Added LMB/RMB target cycling (respecting group targeting rules), R/Space First-Person/Third-Person toggle, automatic switching on target disconnect, and a themed spectate HUD bar.
+* [ADD] XGUI: Refreshed UI preserving ULX's classic top-tab layout, bottom version infobar, and authentic Garry's Mod charcoal/blue default palette (`ULX Classic`), with automatic Compatibility View wrapper for third-party legacy XGUI modules.
+* [ADD] XGUI: Built-in Theme Engine (`XGUI_Modern` Derma skin) defaulting to ULX Classic, with optional Slate Dark, Midnight OLED, and Clean Light presets, custom accent colors, and opacity controls under Settings > Client > Appearance & Theme.
+* [ADD] XGUI: Interactive Custom Theme Editor under Settings > Client > Theme Editor allowing players to create, live-preview, save (`data/ulx/xgui_themes.txt`), clone, delete, and share/import custom themes via `ULXTHEME1` theme codes.
+* [ADD] XGUI: Dynamic resolution-scaled window sizes (Compact, Normal, Large), bottom-right drag-resizing, and automatic `OnScreenSizeChanged` adaptation for both small and high-resolution displays.
+* [ADD] XGUI: New in-game Admin Log Viewer tab (`xgui_viewlogs` permission) with real-time live activity streaming, historical `data/ulx_logs/*.txt` archive browsing, server-side search & category filters, Pause/Resume, Copy Visible, and right-click Filter/Ban by SteamID.
+* [ADD] XGUI: New Support tab (visible to all players) with searchable FAQ, Discord & Steam Workshop links, live system diagnostics with one-click Copy Debug Info, and Team Ulysses developer credits.
+* [ADD] XGUI: Live search bars across Commands, Target Players, Groups/Permissions, Maps, Bans, Sandbox Limits, Server Modules, and Support FAQ, plus `Ctrl+F` quick focus and `ESC`-to-close support.
+* [ADD] XGUI: Pinned Favorite commands (saved per client) and Recent commands list in the Commands tab.
+* [ADD] XGUI: Right-click Copy Name, Copy SteamID, Copy SteamID64, and Open Steam Profile context options across Commands, Bans, and Groups player lists.
+* [CHANGE] MOTD: Modernized `ulx.showMotdMenu` window to match the new XGUI theme with `ESC`-to-close and Open in Browser action for URL MOTDs.
+* [CHANGE] Voting HUD: Modernized the on-screen vote popup (`ulx_vote`) to dynamically match the active XGUI theme and accent colors, with two-step vote confirmation (press once to highlight, press again to confirm or choose another), a live countdown bar, keycap option badges (including fixing option 10 displaying `0`), word-wrapped titles/options, and smooth fade-in animation.
+* [ADD] XLIB: Added `xlib.makesearchbox`, `xlib.confirm`, and `xlib.notice` themed modal dialogs, cubic ease-out transitions, and live theme syncing across controls.
+* [ADD] XLIB: `makelistlayout` now has an option to skip creation of a scrollpanel and automatically syncs its width to its `DScrollPanel` canvas on resize.
 * [FIX] XGUI: Server error if internal bandata endpoint is called with missing parameters.
 * [FIX] XGUI: Optimized and removed unneccessary scroll panels, resolves panels fixed to GModBase that may block some input to other VGUI elements (Thanks, legokidlogan).
-* [ADD] XLIB: makelistlayout now has an option to skip creation of a scrollpanel.
 
 ## v3.81 - *(03/24/24)*
 * [ADD] Added chat commands to both banid and unban. (Thanks, TheByKotik)

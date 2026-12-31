@@ -6,6 +6,7 @@ xgui.prepareDataType( "users" )
 xgui.prepareDataType( "teams" )
 xgui.prepareDataType( "accesses" )
 xgui.prepareDataType( "playermodels" )
+xgui.prepareDataType( "tempgroups" )
 
 local groups = xlib.makepanel{ parent = xgui.null, transparent = true }
 groups.xguiResponsive = true
@@ -19,17 +20,19 @@ local topBar = xlib.makepanel{ dock = TOP, h = 46, dockmargin = { 0, 0, 0, 10 },
 xlib.makelabel{ dock = LEFT, dockmargin = { 0, 4, 8, 0 }, label = "Group:", font = "XGUI_BodyBold", parent = topBar }
 groups.list = xlib.makecombobox{ dock = LEFT, w = 200, h = 28, parent = topBar }
 
-local btnManageGroups = xlib.makebutton{ dock = RIGHT, w = 130, h = 28, dockmargin = { 6, 0, 0, 0 }, label = "Manage Groups", parent = topBar }
-groups.teambutton = xlib.makebutton{ dock = RIGHT, w = 125, h = 28, dockmargin = { 6, 0, 0, 0 }, label = "Manage Teams", disabled = not ulx.uteamEnabled(), parent = topBar }
-groups.accessbutton = xlib.makebutton{ dock = RIGHT, w = 145, h = 28, dockmargin = { 6, 0, 0, 0 }, variant = "primary", label = "Users & Access", parent = topBar }
+local btnManageGroups = xlib.makebutton{ dock = RIGHT, w = 120, h = 28, dockmargin = { 6, 0, 0, 0 }, label = "Manage Groups", parent = topBar }
+groups.teambutton = xlib.makebutton{ dock = RIGHT, w = 115, h = 28, dockmargin = { 6, 0, 0, 0 }, label = "Manage Teams", disabled = not ulx.uteamEnabled(), parent = topBar }
+local btnTempGroups = xlib.makebutton{ dock = RIGHT, w = 115, h = 28, dockmargin = { 6, 0, 0, 0 }, label = "Temp Groups", parent = topBar }
+groups.accessbutton = xlib.makebutton{ dock = RIGHT, w = 125, h = 28, dockmargin = { 6, 0, 0, 0 }, variant = "primary", label = "Users & Access", parent = topBar }
 
 topBar.PerformLayout = function( self, w, h )
 	if w <= 0 then return end
-	local compact = w < 640
-	groups.list:SetWide( compact and 130 or 200 )
-	btnManageGroups:SetWide( compact and 98 or 130 )
-	groups.teambutton:SetWide( compact and 94 or 125 )
-	groups.accessbutton:SetWide( compact and 104 or 145 )
+	local compact = w < 720
+	groups.list:SetWide( compact and 125 or 190 )
+	btnManageGroups:SetWide( compact and 92 or 120 )
+	groups.teambutton:SetWide( compact and 88 or 115 )
+	btnTempGroups:SetWide( compact and 86 or 115 )
+	groups.accessbutton:SetWide( compact and 96 or 125 )
 end
 
 ---------------------------------
@@ -41,9 +44,10 @@ groups.clippanela = viewHost
 local viewMain = xlib.makepanel{ dock = FILL, transparent = true, visible = false, parent = viewHost }
 local viewGroups = xlib.makepanel{ dock = FILL, transparent = true, visible = false, parent = viewHost }
 local viewTeams = xlib.makepanel{ dock = FILL, transparent = true, visible = false, parent = viewHost }
+local viewTempGroups = xlib.makepanel{ dock = FILL, transparent = true, visible = false, parent = viewHost }
 
 local emptyHint = xlib.makepanel{ dock = FILL, card = true, parent = viewHost }
-xlib.makelabel{ dock = FILL, label = "Select a group above to manage its users and permissions, or click 'Manage Groups' to create or edit groups.", font = "XGUI_Body", muted = true, align = 5, parent = emptyHint }
+xlib.makelabel{ dock = FILL, label = "Select a group above to manage its users and permissions, or use the buttons above to manage groups, teams, or temporary users.", font = "XGUI_Body", muted = true, align = 5, parent = emptyHint }
 
 local currentMode = "none"
 local function setViewMode( mode )
@@ -52,10 +56,16 @@ local function setViewMode( mode )
 	viewMain:SetVisible( mode == "main" )
 	viewGroups:SetVisible( mode == "groups" )
 	viewTeams:SetVisible( mode == "teams" )
+	viewTempGroups:SetVisible( mode == "tempgroups" )
 
 	groups.accessbutton.variant = ( mode == "main" ) and "primary" or nil
 	groups.teambutton.variant = ( mode == "teams" ) and "primary" or nil
+	btnTempGroups.variant = ( mode == "tempgroups" ) and "primary" or nil
 	btnManageGroups.variant = ( mode == "groups" ) and "primary" or nil
+
+	if mode == "tempgroups" and groups.populateTempGroups then
+		groups.populateTempGroups()
+	end
 end
 
 btnManageGroups.DoClick = function()
@@ -69,6 +79,14 @@ groups.teambutton.DoClick = function()
 		if groups.lastOpenGroup then setViewMode( "main" ) else setViewMode( "none" ) end
 	else
 		setViewMode( "teams" )
+	end
+end
+
+btnTempGroups.DoClick = function()
+	if currentMode == "tempgroups" then
+		if groups.lastOpenGroup then setViewMode( "main" ) else setViewMode( "none" ) end
+	else
+		setViewMode( "tempgroups" )
 	end
 end
 
@@ -164,6 +182,19 @@ groups.players.OnRowRightClick = function( self, LineID, line )
 	menu:AddOption( "Remove User from Group", function()
 		groups.changeUserGroup( ID, "user" )
 	end ):SetIcon( "icon16/user_delete.png" )
+	local tempEntry = xgui.data.tempgroups and xgui.data.tempgroups[ string.upper( ID or "" ) ]
+	if tempEntry then
+		menu:AddSpacer()
+		menu:AddOption( "Edit Temp Group Duration...", function()
+			groups.openTempGroupDialog( ID, tempEntry.temp_group, true )
+		end ):SetIcon( "icon16/clock_edit.png" )
+		menu:AddOption( "Make Group Permanent", function()
+			RunConsoleCommand( "xgui", "tempgroup_makeperm", ID )
+		end ):SetIcon( "icon16/accept.png" )
+		menu:AddOption( "Revert Temp Group Now", function()
+			RunConsoleCommand( "xgui", "tempgroup_revert", ID )
+		end ):SetIcon( "icon16/arrow_undo.png" )
+	end
 	if xgui.addPlayerContextMenu then
 		menu:AddSpacer()
 		xgui.addPlayerContextMenu( menu, name, ID )
@@ -187,6 +218,7 @@ groups.aplayer.DoClick = function()
 	end
 	menu:AddSpacer()
 	menu:AddOption( "Add by SteamID...", function() groups.addBySteamID( groups.list:GetValue() ) end )
+	menu:AddOption( "Add Temporary User...", function() groups.openTempGroupDialog( nil, groups.list:GetValue(), false ) end ):SetIcon( "icon16/clock_add.png" )
 	menu:Open()
 end
 
@@ -1304,6 +1336,325 @@ function groups.updateModelPanel()
 	end
 end
 
+-----------------------------------
+-- View 4: Temporary Usergroups Management
+-----------------------------------
+local tempCard = xlib.makepanel{ dock = FILL, dockpadding = { 10, 10, 10, 10 }, card = true, parent = viewTempGroups }
+
+local tempHeader = xlib.makepanel{ dock = TOP, h = 32, dockmargin = { 0, 0, 0, 8 }, transparent = true, parent = tempCard }
+local tempTitle = xlib.makelabel{ dock = LEFT, dockmargin = { 0, 6, 12, 0 }, label = "Temporary Usergroups (0)", font = "XGUI_Header", parent = tempHeader }
+local btnAddTemp = xlib.makebutton{ dock = RIGHT, w = 148, h = 28, variant = "primary", label = "+ Add Temp User...", parent = tempHeader }
+
+local tempFilter = ""
+local tempSearch = xlib.makesearchbox{
+	dock = TOP,
+	h = 28,
+	dockmargin = { 0, 0, 0, 8 },
+	placeholder = "Filter by player name, SteamID, group, or admin...",
+	parent = tempCard,
+	onSearch = function( val )
+		tempFilter = string.lower( string.Trim( val or "" ) )
+		groups.populateTempGroups()
+	end
+}
+
+local tempActionBar = xlib.makepanel{ dock = BOTTOM, h = 32, dockmargin = { 0, 8, 0, 0 }, transparent = true, parent = tempCard }
+local btnEditTemp = xlib.makebutton{ dock = LEFT, w = 145, h = 28, dockmargin = { 0, 0, 6, 0 }, label = "Edit Duration / Group", disabled = true, parent = tempActionBar }
+local btnPermTemp = xlib.makebutton{ dock = LEFT, w = 125, h = 28, dockmargin = { 0, 0, 6, 0 }, label = "Make Permanent", disabled = true, parent = tempActionBar }
+local btnRevertTemp = xlib.makebutton{ dock = LEFT, w = 115, h = 28, variant = "danger", label = "Revert Now", disabled = true, parent = tempActionBar }
+xlib.makelabel{ dock = RIGHT, dockmargin = { 8, 7, 0, 0 }, label = "Manual group changes automatically clear temp expiry.", font = "XGUI_Small", muted = true, parent = tempActionBar }
+
+groups.tempList = xlib.makelistview{ dock = FILL, multiselect = false, rowheight = 24, headerheight = 26, parent = tempCard }
+groups.tempList:AddColumn( "Player" )
+groups.tempList:AddColumn( "SteamID" )
+groups.tempList:AddColumn( "Temp Group" ):SetFixedWidth( 110 )
+groups.tempList:AddColumn( "Returns To" ):SetFixedWidth( 100 )
+groups.tempList:AddColumn( "Time Remaining" ):SetFixedWidth( 130 )
+groups.tempList:AddColumn( "Set By" ):SetFixedWidth( 115 )
+
+local function formatTempRemaining( expires )
+	local rem = math.max( 0, math.floor( ( tonumber( expires ) or 0 ) - os.time() ) )
+	if rem <= 0 then return "Expiring..." end
+	local d = math.floor( rem / 86400 )
+	local h = math.floor( ( rem % 86400 ) / 3600 )
+	local m = math.floor( ( rem % 3600 ) / 60 )
+	local s = rem % 60
+	if d > 0 then
+		return string.format( "%dd %dh %dm", d, h, m )
+	elseif h > 0 then
+		return string.format( "%dh %dm %ds", h, m, s )
+	else
+		return string.format( "%dm %ds", m, s )
+	end
+end
+
+local function parseDurationToMinutes( str )
+	str = string.Trim( tostring( str or "" ) )
+	if str == "" then return nil end
+	local num = tonumber( str )
+	if num then return math.floor( num ) end
+	if ULib and ULib.stringTimeToMinutes then
+		local mins = ULib.stringTimeToMinutes( str )
+		if mins and mins >= 1 then return math.floor( mins ) end
+	end
+	local val, unit = str:match( "^(%d+%.?%d*)%s*([a-zA-Z]+)$" )
+	val = tonumber( val )
+	if not val or val <= 0 then return nil end
+	unit = string.lower( unit )
+	if unit == "m" or unit == "min" or unit == "mins" or unit == "minute" or unit == "minutes" then return math.floor( val )
+	elseif unit == "h" or unit == "hr" or unit == "hrs" or unit == "hour" or unit == "hours" then return math.floor( val * 60 )
+	elseif unit == "d" or unit == "day" or unit == "days" then return math.floor( val * 1440 )
+	elseif unit == "w" or unit == "wk" or unit == "wks" or unit == "week" or unit == "weeks" then return math.floor( val * 10080 )
+	elseif unit == "y" or unit == "yr" or unit == "yrs" or unit == "year" or unit == "years" then return math.floor( val * 525600 )
+	end
+	return nil
+end
+
+local function getSelectedTempEntry()
+	local line = groups.tempList:GetSelected()[1]
+	if not IsValid( line ) then return nil end
+	return line._tempID, line._tempEntry
+end
+
+local function updateTempButtons()
+	local id = getSelectedTempEntry()
+	local disabled = ( id == nil )
+	btnEditTemp:SetDisabled( disabled )
+	btnPermTemp:SetDisabled( disabled )
+	btnRevertTemp:SetDisabled( disabled )
+end
+
+groups.tempList.OnRowSelected = function()
+	updateTempButtons()
+end
+
+groups.tempList.OnRowRightClick = function( self, lineID, line )
+	if not IsValid( line ) or not line._tempID then return end
+	local id = line._tempID
+	local entry = line._tempEntry
+	local name = ( entry and entry.name ~= "" ) and entry.name or id
+
+	local menu = DermaMenu()
+	menu:SetSkin( xgui.settings.skin )
+	menu:AddOption( "Edit Duration / Group...", function()
+		groups.openTempGroupDialog( id, entry and entry.temp_group, true )
+	end ):SetIcon( "icon16/clock_edit.png" )
+	menu:AddOption( "Make Permanent", function()
+		xlib.confirm(
+			string.format( "Remove temporary expiry for %s so they remain in \"%s\" permanently?", name, entry and entry.temp_group or "" ),
+			"Make Group Permanent",
+			"Make Permanent",
+			function() RunConsoleCommand( "xgui", "tempgroup_makeperm", id ) end,
+			"Cancel"
+		)
+	end ):SetIcon( "icon16/accept.png" )
+	menu:AddOption( "Revert Now", function()
+		xlib.confirm(
+			string.format( "Immediately revert %s from \"%s\" back to \"%s\"?", name, entry and entry.temp_group or "", entry and entry.return_group or "user" ),
+			"Revert Temporary Group",
+			"Revert Now",
+			function() RunConsoleCommand( "xgui", "tempgroup_revert", id ) end,
+			"Cancel",
+			nil,
+			{ danger = true }
+		)
+	end ):SetIcon( "icon16/arrow_undo.png" )
+	if xgui.addPlayerContextMenu then
+		menu:AddSpacer()
+		xgui.addPlayerContextMenu( menu, name, id )
+	end
+	menu:Open()
+end
+
+function groups.openTempGroupDialog( prefillID, prefillGroup, isEdit )
+	local frame = xlib.makeframe{
+		label = isEdit and "Edit Temporary Usergroup" or "Add Temporary Usergroup",
+		w = 370,
+		h = isEdit and 245 or 300,
+		skin = xgui.settings.skin,
+	}
+
+	local y = 40
+	local idBox
+
+	if isEdit then
+		local entry = xgui.data.tempgroups and xgui.data.tempgroups[ string.upper( prefillID or "" ) ]
+		local display = ( entry and entry.name ~= "" ) and ( entry.name .. " (" .. prefillID .. ")" ) or tostring( prefillID )
+		xlib.makelabel{ x = 14, y = y, label = "User: " .. display, font = "XGUI_BodyBold", parent = frame }
+		y = y + 22
+		if entry then
+			xlib.makelabel{ x = 14, y = y, label = "Returns to: " .. ( entry.return_group or "user" ), font = "XGUI_Small", muted = true, parent = frame }
+			y = y + 20
+		end
+	else
+		xlib.makelabel{ x = 14, y = y, label = "Select Online Player (or type SteamID below):", font = "XGUI_SmallBold", muted = true, parent = frame }
+		y = y + 18
+		local plyPicker = xlib.makecombobox{ x = 14, y = y, w = 342, h = 26, text = "Pick an online player...", parent = frame }
+		for _, ply in ipairs( player.GetAll() ) do
+			plyPicker:AddChoice( ply:Nick() .. "  (" .. ply:GetUserGroup() .. ")", ply:SteamID() )
+		end
+		y = y + 34
+
+		xlib.makelabel{ x = 14, y = y, label = "SteamID:", font = "XGUI_SmallBold", muted = true, parent = frame }
+		y = y + 18
+		idBox = xlib.maketextbox{ x = 14, y = y, w = 342, h = 26, placeholder = "STEAM_0:0:123456", text = prefillID or "", parent = frame }
+		plyPicker.OnSelect = function( self, idx, val, data )
+			if data then idBox:SetText( data ) end
+		end
+		y = y + 34
+	end
+
+	xlib.makelabel{ x = 14, y = y, label = "Temporary Group:", font = "XGUI_SmallBold", muted = true, parent = frame }
+	y = y + 18
+	local grpCombo = xlib.makecombobox{ x = 14, y = y, w = 342, h = 26, parent = frame }
+	local defaultChoice = nil
+	for _, g in ipairs( xgui.data.groups or {} ) do
+		if g ~= "user" then
+			grpCombo:AddChoice( g )
+			if g == prefillGroup then defaultChoice = g end
+		end
+	end
+	if defaultChoice then
+		grpCombo:SetText( defaultChoice )
+	elseif grpCombo.Choices and grpCombo.Choices[1] then
+		grpCombo:ChooseOptionID( 1 )
+	end
+	y = y + 34
+
+	xlib.makelabel{ x = 14, y = y, label = "Duration (resets timer, e.g. 30d, 1w, 12h, 60m):", font = "XGUI_SmallBold", muted = true, parent = frame }
+	y = y + 18
+	local durBox = xlib.maketextbox{ x = 14, y = y, w = 150, h = 26, text = "30d", selectall = true, parent = frame }
+
+	local presets = { { "1h", "1h" }, { "1d", "1d" }, { "7d", "7d" }, { "30d", "30d" } }
+	local px = 172
+	for _, p in ipairs( presets ) do
+		local b = xlib.makebutton{ x = px, y = y, w = 43, h = 26, label = p[1], parent = frame }
+		b.DoClick = function() durBox:SetText( p[2] ) end
+		px = px + 47
+	end
+	y = y + 36
+
+	local submitBtn = xlib.makebutton{ x = 14, y = y, w = 166, h = 28, variant = "primary", label = isEdit and "Save Changes" or "Apply Temp Group", parent = frame }
+	local cancelBtn = xlib.makebutton{ x = 190, y = y, w = 166, h = 28, label = "Cancel", parent = frame }
+	cancelBtn.DoClick = function() frame:Remove() end
+
+	submitBtn.DoClick = function()
+		local targetID = isEdit and prefillID or string.Trim( idBox:GetValue() or "" )
+		targetID = string.upper( targetID )
+		if targetID == "" or ( not ULib.isValidSteamID( targetID ) and not ULib.isValidIP( targetID ) and not tonumber( targetID ) ) then
+			xlib.notice( "Please select a player or enter a valid SteamID.", "Invalid ID" )
+			return
+		end
+		local grp = grpCombo:GetValue()
+		if not grp or grp == "" or grp == "user" then
+			xlib.notice( "Please select a valid temporary group.", "Invalid Group" )
+			return
+		end
+		local mins = parseDurationToMinutes( durBox:GetValue() )
+		if not mins or mins < 1 then
+			xlib.notice( "Please enter a valid duration (at least 1 minute, e.g. 30d, 1w, 12h).", "Invalid Duration" )
+			return
+		end
+		if isEdit then
+			RunConsoleCommand( "xgui", "tempgroup_edit", targetID, grp, tostring( mins ) )
+		else
+			RunConsoleCommand( "ulx", "tempadduserid", targetID, grp, tostring( mins ) )
+		end
+		frame:Remove()
+	end
+end
+
+btnAddTemp.DoClick = function()
+	groups.openTempGroupDialog( nil, groups.lastOpenGroup, false )
+end
+
+btnEditTemp.DoClick = function()
+	local id, entry = getSelectedTempEntry()
+	if id then groups.openTempGroupDialog( id, entry and entry.temp_group, true ) end
+end
+
+btnPermTemp.DoClick = function()
+	local id, entry = getSelectedTempEntry()
+	if not id then return end
+	local name = ( entry and entry.name ~= "" ) and entry.name or id
+	xlib.confirm(
+		string.format( "Remove temporary expiry for %s so they remain in \"%s\" permanently?", name, entry and entry.temp_group or "" ),
+		"Make Group Permanent",
+		"Make Permanent",
+		function() RunConsoleCommand( "xgui", "tempgroup_makeperm", id ) end,
+		"Cancel"
+	)
+end
+
+btnRevertTemp.DoClick = function()
+	local id, entry = getSelectedTempEntry()
+	if not id then return end
+	local name = ( entry and entry.name ~= "" ) and entry.name or id
+	xlib.confirm(
+		string.format( "Immediately revert %s from \"%s\" back to \"%s\"?", name, entry and entry.temp_group or "", entry and entry.return_group or "user" ),
+		"Revert Temporary Group",
+		"Revert Now",
+		function() RunConsoleCommand( "xgui", "tempgroup_revert", id ) end,
+		"Cancel",
+		nil,
+		{ danger = true }
+	)
+end
+
+function groups.populateTempGroups()
+	if not IsValid( groups.tempList ) then return end
+	local selID = getSelectedTempEntry()
+	groups.tempList:Clear()
+
+	local list = {}
+	for id, entry in pairs( xgui.data.tempgroups or {} ) do
+		table.insert( list, { id = id, entry = entry } )
+	end
+	table.sort( list, function( a, b )
+		return ( tonumber( a.entry.expires ) or 0 ) < ( tonumber( b.entry.expires ) or 0 )
+	end )
+
+	local shown = 0
+	for _, item in ipairs( list ) do
+		local id = item.id
+		local e = item.entry
+		local name = ( e.name and e.name ~= "" ) and e.name or id
+		local hay = string.lower( name .. " " .. id .. " " .. ( e.temp_group or "" ) .. " " .. ( e.return_group or "" ) .. " " .. ( e.admin or "" ) )
+		if tempFilter == "" or string.find( hay, tempFilter, 1, true ) then
+			local line = groups.tempList:AddLine(
+				name,
+				id,
+				e.temp_group or "",
+				e.return_group or "user",
+				formatTempRemaining( e.expires ),
+				e.admin or ""
+			)
+			line._tempID = id
+			line._tempEntry = e
+			local expDate = os.date( "%Y-%m-%d %I:%M %p", tonumber( e.expires ) or 0 )
+			line:SetTooltip( string.format( "%s (%s)\nTemp Group: %s -> Returns to: %s\nExpires: %s", name, id, e.temp_group or "", e.return_group or "user", expDate ) )
+			if selID and selID == id then
+				groups.tempList:SelectItem( line )
+			end
+			shown = shown + 1
+		end
+	end
+
+	tempTitle:SetText( string.format( "Temporary Usergroups (%d)", shown ) )
+	tempTitle:SizeToContents()
+	updateTempButtons()
+end
+
+timer.Create( "XGUI_TempGroupsCountdown", 1, 0, function()
+	if not IsValid( viewTempGroups ) or not viewTempGroups:IsVisible() then return end
+	if not IsValid( groups.tempList ) then return end
+	for _, line in ipairs( groups.tempList:GetLines() ) do
+		if IsValid( line ) and line._tempEntry then
+			line:SetColumnText( 5, formatTempRemaining( line._tempEntry.expires ) )
+		end
+	end
+end )
+
 function groups.UCLChanged()
 	groups.populateAccesses()
 	groups.updateGroups()
@@ -1325,4 +1676,8 @@ xgui.hookEvent( "users", "remove", groups.playerRemoved, "groupsPlayerRemoved" )
 xgui.hookEvent( "teams", "process", groups.updateTeams, "groupsUpdateTeams" )
 xgui.hookEvent( "accesses", "process", groups.updateAccessPanel, "groupsUpdateAccesses" )
 xgui.hookEvent( "playermodels", "process", groups.updateModelPanel, "groupsUpdateModels" )
+xgui.hookEvent( "tempgroups", "process", groups.populateTempGroups, "groupsTempProcess" )
+xgui.hookEvent( "tempgroups", "update", groups.populateTempGroups, "groupsTempUpdate" )
+xgui.hookEvent( "tempgroups", "remove", groups.populateTempGroups, "groupsTempRemove" )
+xgui.hookEvent( "tempgroups", "clear", groups.populateTempGroups, "groupsTempClear" )
 xgui.addModule( "Groups", groups, "icon16/group_gear.png", "xgui_managegroups" )

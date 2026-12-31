@@ -8,6 +8,7 @@ function groups.init()
 	xgui.addDataType( "playermodels", player_manager.AllValidModels, "xgui_managegroups", 0, 10 )
 	xgui.addDataType( "teams", function() return xgui.teams end, "xgui_managegroups", 0, -20 )
 	xgui.addDataType( "accesses", function() return xgui.accesses end, "xgui_managegroups", 0, 5 )
+	xgui.addDataType( "tempgroups", function() return ulx.tempGroups or {} end, "xgui_managegroups", 0, -5 )
 	xgui.addDataType( "users", 	function()
 									local temp = groups.garryUsers
 									table.Merge( temp, ULib.ucl.users )
@@ -29,6 +30,54 @@ function groups.init()
 		end
 	end
 	xgui.addCmd( "setinheritance", groups.setInheritance )
+
+	---------------------------------
+	-- Temporary Usergroup Commands --
+	---------------------------------
+	function groups.tempGroupMakePerm( ply, args )
+		if not ( ULib.ucl.query( ply, "xgui_managegroups" ) and ULib.ucl.query( ply, "ulx tempadduserid" ) ) then return end
+		local id = tostring( args[1] or "" ):upper()
+		local entry = ulx.tempGroups and ulx.tempGroups[ id ]
+		if not entry then return end
+
+		local displayName = ( entry.name and entry.name ~= "" ) and entry.name or id
+		local groupName = entry.temp_group
+		ulx.clearTempGroup( id, "make_permanent" )
+		ulx.fancyLogAdmin( ply, "#A made #s's temporary group (#s) permanent", displayName, groupName )
+	end
+	xgui.addCmd( "tempgroup_makeperm", groups.tempGroupMakePerm )
+
+	function groups.tempGroupRevert( ply, args )
+		if not ( ULib.ucl.query( ply, "xgui_managegroups" ) and ULib.ucl.query( ply, "ulx tempadduserid" ) ) then return end
+		local id = tostring( args[1] or "" ):upper()
+		local entry = ulx.tempGroups and ulx.tempGroups[ id ]
+		if not entry then return end
+
+		local displayName = ( entry.name and entry.name ~= "" ) and entry.name or id
+		local tempGroup = entry.temp_group
+		local returnGroup = entry.return_group
+		ulx.expireTempGroup( id )
+		ulx.fancyLogAdmin( ply, "#A reverted #s from temporary group #s back to #s", displayName, tempGroup, returnGroup )
+	end
+	xgui.addCmd( "tempgroup_revert", groups.tempGroupRevert )
+
+	function groups.tempGroupEdit( ply, args )
+		if not ( ULib.ucl.query( ply, "xgui_managegroups" ) and ULib.ucl.query( ply, "ulx tempadduserid" ) ) then return end
+		local id = tostring( args[1] or "" ):upper()
+		local groupName = tostring( args[2] or "" )
+		local minutes = tonumber( args[3] )
+		if id == "" or not ULib.ucl.groups[ groupName ] or groupName == ULib.ACCESS_ALL then return end
+		if not minutes or minutes < 1 then return end
+
+		local adminName = IsValid( ply ) and ply:Nick() or "(Console)"
+		local ok, data = ulx.setTempUserGroup( id, groupName, minutes * 60, nil, adminName )
+		if not ok then return end
+
+		local displayName = ( data.name and data.name ~= "" and data.name ~= id ) and data.name or id
+		local timeStr = ULib.secondsToStringTime( minutes * 60 )
+		ulx.fancyLogAdmin( ply, "#A updated temporary group for #s to #s for #s (returns to #s)", displayName, groupName, timeStr, data.return_group )
+	end
+	xgui.addCmd( "tempgroup_edit", groups.tempGroupEdit )
 
 	function xgui.playerExistsByID( id )
 		for k, v in ipairs( player.GetAll() ) do
@@ -262,7 +311,7 @@ function groups.init()
 		end
 	end
 
-	--Hijack the renameGroup and removeGroup ULib functions to properly update team information when these are called.
+	--Hijack the renameGroup and removeGroup ULib functions to properly update team & temp group information when these are called.
 	local tempfunc = ULib.ucl.renameGroup
 	ULib.ucl.renameGroup = function( orig, new )
 		for _, teamdata in ipairs( xgui.teams ) do
@@ -272,6 +321,19 @@ function groups.init()
 				end
 				break
 			end
+		end
+		if ulx.tempGroups then
+			ulx._applyingTempGroup = true
+			for id, entry in pairs( ulx.tempGroups ) do
+				local changed = false
+				if entry.temp_group == orig then entry.temp_group = new changed = true end
+				if entry.return_group == orig then entry.return_group = new changed = true end
+				if changed then
+					ulx.saveTempGroupRow( id, entry )
+					ulx.broadcastTempGroupUpdate( id )
+				end
+			end
+			ulx._applyingTempGroup = false
 		end
 		tempfunc( orig, new )
 		groups.refreshTeams()
