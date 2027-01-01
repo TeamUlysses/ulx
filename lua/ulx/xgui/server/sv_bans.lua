@@ -259,6 +259,7 @@ function bans.init()
 	ULib.addBan = function( steamid, time, reason, name, admin )
 		banfunc( steamid, time, reason, name, admin )
 		bans.processBans()
+		timer.Remove( "xgui_unban" .. steamid )
 		bans.unbanTimer()
 	end
 
